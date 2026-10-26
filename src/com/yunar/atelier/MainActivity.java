@@ -154,16 +154,32 @@ public class MainActivity extends Activity {
      * Start Tailscale when it is not actually connected. The old version kicked it once per boot,
      * which meant a set that slept for hours came back with no tunnel and nothing to restore it.
      * The check is a live VPN-transport test, not a blind launch: if the tunnel is already up this
-     * does nothing at all, so no window flashes on screen.
+     * does nothing at all.
+     *
+     * Never steal the screen. A VPN that is genuinely down is worth one quiet nudge, but the
+     * launch of Tailscale's activity is visible to the owner, so three rules hold: only act when
+     * OUR home is the resumed screen, require ~60 s of continuous evidence (one bad sample after a
+     * sleep/wake edge is common), and never kick again for ten minutes. v1.5 kicked on a single
+     * sample with no cooldown, which turned every tunnel blip into a screen takeover ~every 2 min.
      */
+    private static final long VPN_KICK_COOLDOWN_MS = 10 * 60 * 1000L;
+    private static final int VPN_DOWN_STRIKES = 3;
+    private int vpnDownTicks = 0;
+    private long vpnLastKick = 0L;
+
     private void maybeKickVpn() {
         try {
-            if (vpnUp()) { return; }
+            if (vpnUp()) { vpnDownTicks = 0; return; }
+            if (!resumedNow) { vpnDownTicks = 0; return; }   // the owner is somewhere else: hands off
+            if (++vpnDownTicks < VPN_DOWN_STRIKES) { return; }
+            if (System.currentTimeMillis() - vpnLastKick < VPN_KICK_COOLDOWN_MS) { return; }
             Intent ts = getPackageManager().getLaunchIntentForPackage("com.tailscale.ipn");
             if (ts == null) { return; }
             ts.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(ts);
-            alog("tailscale was down, kick sent");
+            vpnLastKick = System.currentTimeMillis();
+            vpnDownTicks = 0;
+            alog("vpn down ~60s, kick sent (cooldown 10 min)");
             new Handler().postDelayed(new Runnable() {
                 @Override public void run() {
                     if (resumedNow) { return; }   // still on our own home screen, nothing to undo
@@ -192,10 +208,14 @@ public class MainActivity extends Activity {
         return false;
     }
 
-    /** Idempotent: START_STICKY plus a plain startService() is enough to resurrect the channel. */
+    /** Idempotent: START_STICKY plus a foreground start is enough to resurrect the channel. */
     private void startControlService() {
         try {
-            startService(new Intent(this, ControlService.class));
+            Intent svc = new Intent(this, ControlService.class);
+            // A plain startService() is refused once the process is cached ("app is in background
+            // uid ... idle"), which is exactly how the channel stayed dark for three days.
+            if (android.os.Build.VERSION.SDK_INT >= 26) { startForegroundService(svc); }
+            else { startService(svc); }
         } catch (Exception e) {
             alog("control service start failed: " + e);
         }
