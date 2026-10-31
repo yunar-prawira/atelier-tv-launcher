@@ -466,10 +466,10 @@ public class MainActivity extends Activity {
         header.setClipChildren(false);
 
         greeting = new TextView(this);
-        greeting.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(15));
+        greeting.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(22));
         greeting.setTextColor(INK);
         greeting.setAlpha(0.62f);
-        greeting.setLetterSpacing(0.44f);
+        greeting.setLetterSpacing(0.34f);
         greeting.setIncludeFontPadding(false);
         header.addView(greeting);
 
@@ -492,10 +492,10 @@ public class MainActivity extends Activity {
         header.addView(rule, rlp);
 
         dateline = new TextView(this);
-        dateline.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(14));
+        dateline.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(20));
         dateline.setTextColor(INK);
         dateline.setAlpha(0.62f);
-        dateline.setLetterSpacing(0.30f);
+        dateline.setLetterSpacing(0.24f);
         dateline.setIncludeFontPadding(false);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-2, -2);
         dlp.topMargin = px(16);

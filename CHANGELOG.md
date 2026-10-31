@@ -3,6 +3,12 @@
 Every shipped build is a git tag (`git tag --list`), and the matching APK version is what the
 launcher reports in Settings → Apps. Version format: `versionName (versionCode)`.
 
+## 2.6 — 2026-11-01 · code 17
+
+- Greeting raised 15 → 22 px and the date 14 → 20 px, with tracking eased from `0.44`/`0.30` to
+  `0.34`/`0.24` so the wider glyphs still sit inside the clock's right edge. Readable from the sofa
+  without turning the meta block into a second headline.
+
 ## 2.5 — 2026-11-01 · code 16
 
 The "proper TV launcher" pass: the home row is a curated six, and the remote behaves like Google TV.

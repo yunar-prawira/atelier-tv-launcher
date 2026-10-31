@@ -251,7 +251,7 @@ assets/bg.jpg                             the bundled backdrop (1920x1080)
 ## Versions
 
 Each shipped build has a git tag and a line in [CHANGELOG.md](CHANGELOG.md), so anyone can see what
-changed between two versions. Current build: **2.5 (code 16)**.
+changed between two versions. Current build: **2.6 (code 17)**.
 
 ## Licence
 
