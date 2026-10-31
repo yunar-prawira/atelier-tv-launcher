@@ -49,8 +49,10 @@ public class MainActivity extends Activity {
 
     private static final int INK = 0xFFF6F3EE;
     private static final int GOLD = 0xFFC8A96A;
+    /** take5 ring: champagne gold, brighter than the hairline so the focus survives a lit photo. */
+    private static final int RING = 0xFFE0B93F;
     private static final int LABEL = 0xFFC6C1B9;
-    private static final int MAX_ROW = 10;
+    private static final int MAX_ROW = 6;   // home row = 6 apps + the ALL APPS door; the rest live in the drawer
 
     private static final String QUICK_PANEL = "com.tcl.suspension";
     private static final String QUICK_PANEL_ACTIVITY = "com.tcl.suspension.ui.main.InputActivity";
@@ -77,6 +79,8 @@ public class MainActivity extends Activity {
     private View page = null;
     private String menuPkg = null;
     private final List<View> tileViews = new ArrayList<View>();
+    /** Width of one app slot, decided per build so labels can be fitted and nothing is clipped. */
+    private int tileW = 158;
     private final List<TextView> menuItems = new ArrayList<TextView>();
     private final List<Runnable> menuActions = new ArrayList<Runnable>();
     private int menuIndex = 0;
@@ -92,7 +96,7 @@ public class MainActivity extends Activity {
     private final Handler tick = new Handler();
     private final SimpleDateFormat timeFmt = new SimpleDateFormat("HH:mm", Locale.US);
     private final SimpleDateFormat dateFmt =
-            new SimpleDateFormat("EEEE, d MMMM yyyy", new Locale("id", "ID"));
+            new SimpleDateFormat("EEEE · d MMMM yyyy", Locale.US);   // take5: English meta
 
     /** Mockup numbers are px on a 1920x1080 canvas; this maps them to the real panel. */
     private int px(float v) { return Math.round(v * getResources().getDisplayMetrics().widthPixels / 1920f); }
@@ -462,33 +466,35 @@ public class MainActivity extends Activity {
         header.setClipChildren(false);
 
         greeting = new TextView(this);
-        greeting.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(16));
-        greeting.setTextColor(GOLD);
-        greeting.setLetterSpacing(0.30f);
+        greeting.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(15));
+        greeting.setTextColor(INK);
+        greeting.setAlpha(0.62f);
+        greeting.setLetterSpacing(0.44f);
         greeting.setIncludeFontPadding(false);
         header.addView(greeting);
 
         clock = new TextView(this);
-        clock.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(196));
+        clock.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(280));
         clock.setTypeface(Typeface.create("serif", Typeface.NORMAL));
         clock.setTextColor(INK);
         clock.setIncludeFontPadding(false);
-        clock.setLetterSpacing(-0.01f);
+        clock.setLetterSpacing(-0.045f);
+        clock.setShadowLayer(Math.max(4f, px(6)), 0, 0, 0x66000000);
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
-        clp.topMargin = px(18);
+        clp.topMargin = px(12);
         header.addView(clock, clp);
 
         View rule = new View(this);
-        rule.setBackgroundColor(0x80C8A96A);
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(px(96), Math.max(1, px(1)));
-        rlp.topMargin = px(26);
+        rule.setBackgroundColor(0x99C9A227);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(px(300), Math.max(1, px(1)));
+        rlp.topMargin = px(18);
         rlp.gravity = Gravity.END;
         header.addView(rule, rlp);
 
         dateline = new TextView(this);
-        dateline.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(19));
+        dateline.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(14));
         dateline.setTextColor(INK);
-        dateline.setAlpha(0.9f);
+        dateline.setAlpha(0.62f);
         dateline.setLetterSpacing(0.30f);
         dateline.setIncludeFontPadding(false);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-2, -2);
@@ -497,7 +503,7 @@ public class MainActivity extends Activity {
 
         FrameLayout.LayoutParams headerLp = new FrameLayout.LayoutParams(-2, -2);
         headerLp.gravity = Gravity.TOP | Gravity.END;
-        headerLp.setMargins(0, px(66), px(120), 0);
+        headerLp.setMargins(0, px(64), px(88), 0);
         root.addView(header, headerLp);
 
         // ---- app row (mockup D): glass cards, big, ALL APPS on the far right ----
@@ -510,7 +516,7 @@ public class MainActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.BOTTOM);
         row.setClipChildren(false);
-        row.setPadding(px(128), 0, px(120), 0);
+        row.setPadding(px(88), 0, px(88), 0);
         scroller.addView(row, new android.widget.FrameLayout.LayoutParams(-2, -1));
         FrameLayout.LayoutParams rowLp = new FrameLayout.LayoutParams(-1, px(170));
         rowLp.gravity = Gravity.BOTTOM;
@@ -519,12 +525,13 @@ public class MainActivity extends Activity {
         this.scroller = scroller;
 
         PackageManager pm = getPackageManager();
-        // Cards adapt to however many apps the row actually holds, so ALL APPS can never be
-        // pushed off-screen: 9 apps + ALL APPS = 10 slots inside a 1672 px track.
-        int track = getResources().getDisplayMetrics().widthPixels - px(128) - px(120);
-        int gap = px(22);
-        // exactly six tiles fill the viewport; the row scrolls for the remainder
-        int cardW = (track - gap * 5) / 6;
+        // take5: 158 px slots with a 34 px gap when they fit. With a long row they shrink just
+        // enough that the LAST slot (ALL APPS) is never clipped at the right edge.
+        int gap = px(34);
+        int slots = Math.min(order.size(), MAX_ROW) + 1;          // apps + the ALL APPS door
+        int availW = getResources().getDisplayMetrics().widthPixels - px(88) * 2;
+        int cardW = Math.min(px(158), (availW - gap * Math.max(0, slots - 1)) / Math.max(1, slots));
+        tileW = cardW;
         boolean showLabels = true;
         firstTile = null;
         int shown = 0;
@@ -604,9 +611,15 @@ public class MainActivity extends Activity {
             @Override public void run() { editMode = !editMode; buildHome(); }
         }));
 
-        FrameLayout.LayoutParams dockLp = new FrameLayout.LayoutParams(-2, px(58));
-        dockLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        dockLp.bottomMargin = px(48);
+        FrameLayout.LayoutParams dockLp = new FrameLayout.LayoutParams(-2, -2);
+        dockLp.gravity = Gravity.BOTTOM | Gravity.START;
+        dockLp.setMargins(px(78), 0, 0, px(50));
+        // DOWN from any tile must land on the FIRST dock item. Without this the system picks the
+        // geometrically nearest focusable, which is EDIT on the far right — verified on device.
+        final int dockFirstId = android.view.View.generateViewId();
+        dock.getChildAt(0).setId(dockFirstId);
+        for (int i = 0; i < tileViews.size(); i++) { tileViews.get(i).setNextFocusDownId(dockFirstId); }
+        allApps.setNextFocusDownId(dockFirstId);
         if (moveMode) {
             dock.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
             dock.setAlpha(0.45f);
@@ -1345,13 +1358,35 @@ public class MainActivity extends Activity {
         return box;
     }
 
-    /** Glass card that holds one app: plate + label, mockup D geometry (220x116 @1920 canvas). */
+    /**
+     * Labels must never be clipped: a half-rendered app name on a TV reads as a broken launcher.
+     * Measure the REAL TextView (bold face + tracking + font padding), not a bare Paint, and step
+     * the size down until the whole label fits the slot. Ellipsis stays off — a "…" is still a lie
+     * about the app's name.
+     */
+    private void fitLabel(TextView tv, String text, int maxWidthPx) {
+        tv.setText(text);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setLetterSpacing(0.075f);
+        tv.setSingleLine(true);
+        tv.setEllipsize(null);
+        float size = 20f;
+        while (size > 11f) {
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(size));
+            tv.measure(android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
+                       android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED));
+            if (tv.getMeasuredWidth() <= maxWidthPx) { return; }
+            size -= 0.5f;
+        }
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(11));
+    }
+
     private View appCard(String label, Drawable icon, boolean withLabel,
                          final Runnable onClick, final Runnable onLong) {
         TileBox box = new TileBox(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
-        box.setPadding(px(6), px(6), px(6), px(4));
+        box.setPadding(px(6), px(4), px(6), px(6));
         box.setFocusable(true);
         box.setFocusableInTouchMode(true);
         box.setBackground(null);
@@ -1366,23 +1401,21 @@ public class MainActivity extends Activity {
         holder.setDuplicateParentStateEnabled(true);   // focus lives on the tile, not the holder
         ImageView img = new ImageView(this);
         img.setImageDrawable(icon);
-        holder.addView(img, new FrameLayout.LayoutParams(px(96), px(96), Gravity.CENTER));
-        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(px(112), px(112));
-        hlp.bottomMargin = px(10);
+        holder.addView(img, new FrameLayout.LayoutParams(px(84), px(84), Gravity.CENTER));
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(px(114), px(114));
+        hlp.bottomMargin = px(8);
         box.addView(holder, hlp);
 
         TextView tv = new TextView(this);
-        tv.setText(label);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(15));
+        fitLabel(tv, label, Math.max(px(48), tileW - px(26)));
         tv.setTextColor(INK);
-        tv.setAlpha(0.88f);
-        tv.setLetterSpacing(0.04f);
+        tv.setShadowLayer(Math.max(4f, px(8)), 0, 0, 0xD9000000);
         tv.setGravity(Gravity.CENTER_HORIZONTAL);
         tv.setMaxLines(1);
-        tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        tv.setEllipsize(null);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, -2);
-        tlp.leftMargin = px(4);
-        tlp.rightMargin = px(4);
+        tlp.leftMargin = 0;
+        tlp.rightMargin = 0;
         box.addView(tv, tlp);
         box.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             @Override public void onFocusChange(View v, boolean focused) {
@@ -1404,16 +1437,38 @@ public class MainActivity extends Activity {
         return box;
     }
 
-    /** Focus is shown as a champagne ring around the artwork, not a card behind it. */
+    /**
+     * take5 focus: a 3 px champagne ring with a white inner halo and a soft gold outer glow.
+     * Built as two stacked rounded rects inside a LayerDrawable — no RenderEffect/blur, so a
+     * 2 GB GPU pays for two cheap strokes and nothing else.
+     */
     private StateListDrawable iconFrame() {
         StateListDrawable d = new StateListDrawable();
-        GradientDrawable on = new GradientDrawable();
-        on.setColor(0x14FFFFFF);
-        on.setCornerRadius(px(22));
-        on.setStroke(Math.max(2, px(2)), GOLD);
+
+        GradientDrawable glow = new GradientDrawable();
+        glow.setColor(0x00000000);
+        glow.setCornerRadius(px(24));
+        glow.setStroke(Math.max(8, px(14)), 0x50E0B93F);
+
+        GradientDrawable ring = new GradientDrawable();
+        ring.setColor(0x14FFFFFF);
+        ring.setCornerRadius(px(22));
+        ring.setStroke(Math.max(3, px(3)), RING);
+
+        GradientDrawable halo = new GradientDrawable();
+        halo.setColor(0x00000000);
+        halo.setCornerRadius(px(19));
+        halo.setStroke(Math.max(2, px(2)), 0xF2FFFFFF);
+
+        android.graphics.drawable.LayerDrawable on =
+                new android.graphics.drawable.LayerDrawable(new Drawable[]{glow, ring, halo});
+        on.setLayerInset(1, px(7), px(7), px(7), px(7));
+        on.setLayerInset(2, px(11), px(11), px(11), px(11));
+
         GradientDrawable off = new GradientDrawable();
         off.setColor(0x00000000);
         off.setCornerRadius(px(22));
+
         d.addState(new int[]{android.R.attr.state_focused}, on);
         d.addState(new int[]{}, off);
         return d;
@@ -1424,7 +1479,7 @@ public class MainActivity extends Activity {
         TileBox box = new TileBox(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
-        box.setPadding(px(6), px(6), px(6), px(4));
+        box.setPadding(px(6), px(4), px(6), px(6));
         box.setFocusable(true);
         box.setFocusableInTouchMode(true);
         box.setBackground(null);
@@ -1432,17 +1487,15 @@ public class MainActivity extends Activity {
         FrameLayout holder = new FrameLayout(this);
         holder.setBackground(iconFrame());
         holder.setDuplicateParentStateEnabled(true);
-        holder.addView(new GridGlyph(this), new FrameLayout.LayoutParams(px(56), px(56), Gravity.CENTER));
-        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(px(112), px(112));
-        hlp.bottomMargin = px(10);
+        holder.addView(new GridGlyph(this), new FrameLayout.LayoutParams(px(62), px(62), Gravity.CENTER));
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(px(114), px(114));
+        hlp.bottomMargin = px(8);
         box.addView(holder, hlp);
 
         TextView tv = new TextView(this);
-        tv.setText("ALL APPS");
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(15));
+        fitLabel(tv, "ALL APPS", Math.max(px(48), tileW - px(26)));
         tv.setTextColor(INK);
-        tv.setAlpha(0.8f);
-        tv.setLetterSpacing(0.08f);
+        tv.setShadowLayer(Math.max(4f, px(8)), 0, 0, 0xD9000000);
         tv.setGravity(Gravity.CENTER_HORIZONTAL);
         box.addView(tv, new LinearLayout.LayoutParams(-1, -2));
 
@@ -1453,8 +1506,8 @@ public class MainActivity extends Activity {
     }
 
     private LinearLayout.LayoutParams cardLp(int width) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, px(150));
-        lp.rightMargin = px(22);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, px(170));
+        lp.rightMargin = px(34);
         return lp;
     }
 
@@ -1473,37 +1526,49 @@ public class MainActivity extends Activity {
         return d;
     }
 
+    /**
+     * take5 dock: plain uppercase text instead of pills. The focused item turns white and grows a
+     * 2 px champagne underline, which reads as "this is where you are" without adding a shape.
+     * Behaviour is unchanged: focusable, click = the same Runnable as before.
+     */
     private View dockItem(String text, final Runnable action) {
-        TextView v = new TextView(this);
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setGravity(Gravity.CENTER_HORIZONTAL);
+        wrap.setFocusable(true);
+        wrap.setFocusableInTouchMode(true);
+        wrap.setPadding(px(10), px(6), px(10), 0);
+
+        final TextView v = new TextView(this);
         v.setText(text);
         v.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(16));
-        v.setLetterSpacing(0.30f);
-        v.setTextColor(new android.content.res.ColorStateList(
-                new int[][]{new int[]{android.R.attr.state_focused}, new int[]{}},
-                new int[]{GOLD, 0xCCFBF8F3}));
-        v.setPadding(px(30), px(10), px(30), px(10));
+        v.setTypeface(Typeface.DEFAULT_BOLD);
+        v.setLetterSpacing(0.20f);
+        v.setTextColor(0xB3FFFFFF);
+        v.setShadowLayer(Math.max(4f, px(8)), 0, 0, 0xD9000000);
         v.setGravity(Gravity.CENTER);
-        v.setFocusable(true);
-        v.setFocusableInTouchMode(true);
-        GradientDrawable focused = new GradientDrawable();
-        focused.setColor(0x33FFFFFF);
-        focused.setCornerRadius(px(26));
-        focused.setStroke(Math.max(2, px(2)), GOLD);
-        GradientDrawable idle = new GradientDrawable();
-        idle.setColor(0x1AFFFFFF);
-        idle.setCornerRadius(px(26));
-        idle.setStroke(Math.max(1, px(1)), 0x33FBF8F3);
-        StateListDrawable bg = new StateListDrawable();
-        bg.addState(new int[]{android.R.attr.state_focused}, focused);
-        bg.addState(new int[]{}, idle);
-        v.setBackground(bg);
-        LinearLayout.LayoutParams dlp2 = new LinearLayout.LayoutParams(-2, px(52));
-        dlp2.rightMargin = px(14);
-        v.setLayoutParams(dlp2);
-        v.setOnClickListener(new View.OnClickListener() {
+        wrap.addView(v, new LinearLayout.LayoutParams(-2, -2));
+
+        final View line = new View(this);
+        line.setBackgroundColor(RING);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(-1, Math.max(2, px(2)));
+        llp.topMargin = px(9);
+        wrap.addView(line, llp);
+        line.setVisibility(android.view.View.INVISIBLE);
+
+        wrap.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override public void onFocusChange(View x, boolean focused) {
+                v.setTextColor(focused ? 0xFFFFFFFF : 0xB3FFFFFF);
+                line.setVisibility(focused ? android.view.View.VISIBLE : android.view.View.INVISIBLE);
+            }
+        });
+        wrap.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View x) { action.run(); }
         });
-        return v;
+        LinearLayout.LayoutParams dlp2 = new LinearLayout.LayoutParams(-2, -2);
+        dlp2.rightMargin = px(34);
+        wrap.setLayoutParams(dlp2);
+        return wrap;
     }
 
     /** 2x2 grid glyph used by the ALL APPS card (no font dependency). */
@@ -1653,13 +1718,16 @@ public class MainActivity extends Activity {
                 // used to make the dock chips disappear one press at a time.
                 return true;
             case KeyEvent.KEYCODE_SETTINGS:
-            case KeyEvent.KEYCODE_MENU:
-            case KeyEvent.KEYCODE_GUIDE:
+                // Google TV's own remote opens TV settings on this key — keep that contract.
                 openComponent(TV_SETTINGS, TV_SETTINGS_ACTIVITY);
                 return true;
+            case KeyEvent.KEYCODE_MENU:
+            case KeyEvent.KEYCODE_GUIDE:
             case KeyEvent.KEYCODE_INFO:
-                showAllApps();
-                return true;
+                // Default behaviour on Google TV: these belong to the foreground app (IPTV and
+                // players use MENU/GUIDE/INFO for their own overlays). Swallowing them here was a
+                // launcher-ism, not the platform default.
+                return super.onKeyDown(code, e);
             case KeyEvent.KEYCODE_TV_INPUT:
             case 4077: // TCL remote gear key
                 openQuickPanel();
@@ -1771,17 +1839,18 @@ public class MainActivity extends Activity {
             if (photo != null) {
                 photo.setBounds(0, 0, w, h);
                 photo.draw(c);
-                // even wash so ivory type keeps its contrast over a bright aurora
-                c.drawRect(0, 0, w, h, paintWash(0x2E080809));
-                paint.setShader(new LinearGradient(w * 0.30f, 0, w, 0,
-                        new int[]{0x00000000, 0x8C080809}, new float[]{0f, 1f}, Shader.TileMode.CLAMP));
-                c.drawRect(w * 0.25f, 0, w, h * 0.62f, paint);
-                paint.setShader(new LinearGradient(0, h * 0.42f, 0, h,
-                        new int[]{0x00000000, 0xB3080809}, new float[]{0f, 1f}, Shader.TileMode.CLAMP));
-                c.drawRect(0, h * 0.38f, w, h, paint);
-                paint.setShader(new LinearGradient(0, 0, w * 0.22f, 0,
-                        new int[]{0x59080809, 0x00000000}, new float[]{0f, 1f}, Shader.TileMode.CLAMP));
-                c.drawRect(0, 0, w * 0.22f, h * 0.22f, paint);
+                // take5: a light even wash, one diagonal scrim behind the clock (top right) and a
+                // bottom scrim behind the app row. Three draw calls, no blur, no offscreen target.
+                c.drawRect(0, 0, w, h, paintWash(0x24080809));
+                paint.setShader(new LinearGradient(w * 0.55f, h * 0.50f, w, 0,
+                        new int[]{0x00000000, 0xC7080809}, new float[]{0f, 1f}, Shader.TileMode.CLAMP));
+                c.drawRect(0, 0, w, h * 0.56f, paint);
+                paint.setShader(new LinearGradient(0, h * 0.50f, 0, h,
+                        new int[]{0x00000000, 0xDB080809}, new float[]{0f, 1f}, Shader.TileMode.CLAMP));
+                c.drawRect(0, h * 0.46f, w, h, paint);
+                paint.setShader(new LinearGradient(0, 0, w * 0.20f, 0,
+                        new int[]{0x4D080809, 0x00000000}, new float[]{0f, 1f}, Shader.TileMode.CLAMP));
+                c.drawRect(0, 0, w * 0.20f, h * 0.20f, paint);
                 paint.setShader(null);
                 return;
             }

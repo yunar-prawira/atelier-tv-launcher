@@ -11,3 +11,6 @@ STATUS.md
 # local logs / captures
 *.log
 *.png
+
+# design exploration: mockups and their source assets stay local (large, not shipped)
+design/
