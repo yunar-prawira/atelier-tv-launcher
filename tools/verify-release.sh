@@ -1,11 +1,14 @@
 #!/bin/bash
-# Ad-hoc verification for Atelier 2.5 (NOT a project test suite — this repo has none).
+# Ad-hoc release gate (NOT a project test suite — this repo has none). Reads the expected
+# version from build.sh, so it keeps working for every release instead of pinning one number.
 # Proves the three things that were actually changed: home row = 6 apps + door, labels no longer
 # clipped vertically/horizontally, and the remote keys that used to be hijacked now pass through.
 set -u
 R=/home/ubuntu/atelier
 D=100.97.14.61:5555
 SRC=$R/src/com/yunar/atelier/MainActivity.java
+WANT=$(sed -n "s/^VERSION_NAME=\(.*\)/\1/p" $R/build.sh | tr -d "\r")
+CODE=$(sed -n "s/^VERSION_CODE=\(.*\)/\1/p" $R/build.sh | tr -d "\r")
 pass=0; fail=0
 ok()   { pass=$((pass+1)); printf '  PASS %s\n' "$1"; }
 bad()  { fail=$((fail+1)); printf '  FAIL %s\n' "$1"; }
@@ -23,11 +26,11 @@ echo "== build + signature"
 BT=$(ls -d /home/ubuntu/android-sdk/build-tools/* | sort -V | tail -1)
 if $BT/apksigner verify --print-certs "$R/out/atelier.apk" >/dev/null 2>&1; then ok "apk signature valid"; else bad "apk signature"; fi
 VN=$($BT/aapt2 dump badging "$R/out/atelier.apk" 2>/dev/null | head -1 | grep -oE "versionName='[^']+'" | cut -d"'" -f2)
-chk "apk versionName" "$VN" "2.5"
+chk "apk versionName" "$VN" "$WANT"
 
 echo "== device state"
 adb -s $D wait-for-device >/dev/null 2>&1 || { echo "  BLOCKER: TV unreachable"; exit 2; }
-chk "installed versionName" "$(adb -s $D shell dumpsys package com.yunar.atelier | tr -d '\r' | sed -n 's/.*versionName=//p' | head -1)" "2.5"
+chk "installed versionName" "$(adb -s $D shell dumpsys package com.yunar.atelier | tr -d '\r' | sed -n 's/.*versionName=//p' | head -1)" "$WANT"
 chk "ATEILER owns HOME" "$(adb -s $D shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | tail -1)" "com.yunar.atelier/.MainActivity"
 chk "a11y service bound" "$(adb -s $D shell dumpsys accessibility | tr -d '\r' | grep -c 'label=Atelier')" 1
 
@@ -81,5 +84,5 @@ MU2=$(adb -s $D shell "dumpsys audio | grep -m1 'Muted:'" | tr -d '\r ' | cut -d
 adb -s $D shell input keyevent KEYCODE_VOLUME_MUTE; sleep 1
 
 echo
-echo "ad-hoc verification: $pass passed, $fail failed"
+echo "ad-hoc verification for $WANT (code $CODE): $pass passed, $fail failed"
 [ $fail -eq 0 ] || exit 1
