@@ -1,8 +1,8 @@
 # Compatibility — what is universal, what is TCL-only, what is untested
 
 Every row says **what it is**, **why it is flagged that way**, and **what to do on another set**.
-The honest summary: the launcher UI is portable, the remote channel is portable, the *service
-layer* is where vendor firmware shows up.
+The honest summary: the launcher UI is portable, the boot-time gear-key repair is portable, the
+*service layer* is where vendor firmware shows up.
 
 Legend: **UNIVERSAL** = platform behaviour, expect it to work anywhere · **TCL** = depends on this
 vendor's firmware/properties/keys · **UNTESTED** = plausible elsewhere but never verified on a
@@ -20,16 +20,21 @@ second brand, so treat it as a hypothesis, not a feature.
 | Long-press on a D-pad, popup focus, "arm on key-down" | UNIVERSAL | Platform behaviour, applies to every remote. |
 | `QUERY_ALL_PACKAGES` + `<queries>` | UNIVERSAL | Android 11+ requirement, or every icon/label lookup throws. |
 
-## Remote access (the part that survives sleep)
+## Background behaviour: none (2.9+)
 
 | Piece | Flag | Notes / what to do on another set |
 |---|---|---|
-| Outbound link (`NetLink` + foreground `ControlService`) | UNIVERSAL | Standard HTTP + standard Android service. Nothing vendor-specific. |
-| `INTERNET` permission is mandatory | UNIVERSAL | Without it **every** `socket()` fails with `EPERM`, which reads like a firewall. |
-| `usesCleartextTraffic="true"` | UNIVERSAL | Needed for plain-HTTP to a private host on target 34. |
-| Foreground service instead of a thread | UNIVERSAL pattern, TCL trigger | Something reaped the process here (`TGuardService … not depends on com.android.vending`). Other vendors have their own reapers; the pattern holds. |
-| `adbd` dies on deep sleep and the TCP port stays closed | UNIVERSAL symptom, **untested fix elsewhere** | Measured here: port closed while `persist.adb.tcp.port=5555` still read 5555, and the set had **not** rebooted. Whether other brands restart `adbd` on wake is unknown — if yours does, the link is optional. |
-| Reading state with app APIs instead of `dumpsys` | UNIVERSAL | An untrusted uid gets `Can't find service` / `Permission denied` on `/proc` everywhere. |
+| Zero background work — no service, no poller, no socket | UNIVERSAL | The only component that runs unprompted is `BootReceiver`, once per boot. Nothing to port. |
+| `RECEIVE_BOOT_COMPLETED` + `BOOT_COMPLETED` receiver | UNIVERSAL | Standard platform broadcast. Some vendors gate it behind an autostart toggle in their own settings app. |
+| Self-repair of the accessibility list on boot | UNIVERSAL mechanics, **TCL trigger** | The trigger is TCL wiping the secure settings on cold boot. On a set that keeps them, the receiver simply finds everything healthy and exits. |
+| `WRITE_SECURE_SETTINGS` granted over `adb` | UNIVERSAL | `pm grant` once per install; an `install -r` always drops it. |
+| `adbd` dies on deep sleep and the TCP port stays closed | UNIVERSAL symptom, **untested fix elsewhere** | Measured here: port closed while `persist.adb.tcp.port=5555` still read 5555, and the set had **not** rebooted. **Deliberately unfixed** — a workaround only the host benefits from is not worth a permanent process on the set. |
+| Reading device state with app APIs instead of `dumpsys` | UNIVERSAL | An untrusted uid gets `Can't find service` / `Permission denied` on `/proc` everywhere. |
+
+If you *do* need a host to reach a set that loses `adbd` on sleep, the ≤2.8 design was: the launcher
+POSTs `{state, result}` outbound every 8 s from a foreground service, the host replies with one
+whitelisted command. It is preserved in git history (`v2.6`) rather than in the working tree, and
+`docs/DEVICE-NOTES.md` records why it was removed.
 
 ## Optional: HDMI ARC soundbar repair
 

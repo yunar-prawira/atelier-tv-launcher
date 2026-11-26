@@ -97,6 +97,14 @@ adb shell dumpsys accessibility | grep "Bound services"
 ```
 
 - Trust `Bound services:` in `dumpsys accessibility`, never the settings string.
+- **The wipe recurs on every cold boot** (`accessibility_enabled=0`, list `null`). Since 2.9 the app
+  repairs this itself in `BootReceiver` — no host, no cron. It refuses to act unless it has seen the
+  service healthy before (sticky `SharedPreferences` flag), because "wiped by boot" and "switched off
+  by the owner" are the same two readings. Test that decision with `sh tools/test/run.sh` (JVM, no
+  device).
+- **The host-side cron that used to do this was net-negative.** It ran every 3 minutes for months
+  and its log was 1000/1000 `skip: adb unreachable` — `adbd` is reaped on sleep, so it repaired
+  nothing while its continued presence implied the TV was being watched. Removed 2026-11-26.
 - The vendor gear key is **keycode 4077**, found in the vendor IME's log
   (`TCL_IME********onKeyDown.eventgetKeyCode =4077`). `getevent` through the adb pipe prints
   nothing on this stack, and injected `input keyevent` cannot validate accessibility key

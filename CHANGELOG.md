@@ -3,6 +3,31 @@
 Every shipped build is a git tag (`git tag --list`), and the matching APK version is what the
 launcher reports in Settings → Apps. Version format: `versionName (versionCode)`.
 
+## 2.9 — 2026-11-26 · code 20
+
+**The set is standalone.** The remote-control channel is gone, and with it the last reason anything
+of ours ran while nobody was pressing a button.
+
+- **Deleted `NetLink`, `ControlService`, `ControlServer` and `tools/link/`.** No
+  foreground service, no 8-second poll to a host, no notification on screen, no socket in the APK.
+  `INTERNET`, `ACCESS_NETWORK_STATE` and `FOREGROUND_SERVICE` left the manifest with them.
+- **New `BootReceiver`** restores the gear key (accessibility service) once per boot. This firmware
+  wipes the secure setting on a cold start; the fix used to live in a cron job on the operator's
+  machine, hitting the TV over `adb` every 3 minutes. It only worked while that machine was awake,
+  and it did nothing at all when `adbd` had been reaped — which was most of the time.
+- **The repair never overrides an opt-out.** It writes only when it has seen the service healthy
+  before (sticky flag) *and* the list is missing our component, and it always preserves every other
+  accessibility service the owner enabled. Those two rules come from the audit of the old host-side
+  script; `tools/test/run.sh` pins them with 14 assertions that run on the JVM, no device needed.
+- **No more VPN kick.** The launcher no longer starts Tailscale (v1.5 took the screen every couple of
+  minutes doing that; v1.6 only made it rarer). Remote access is now an explicit act: open Tailscale
+  on the TV, do the update, close it.
+- **`tools/deploy-2.9.sh`** replaces the 1.6 deploy script: install, re-grant the permission an
+  `adb install` always drops, read the version and HOME off the device, and assert that no
+  `ControlService` survives.
+- HDMI ARC repair stays, in the launcher, on wake and on `onStart` — it was never the part that
+  needed a host.
+
 ## 2.6 — 2026-11-01 · code 17
 
 - Greeting raised 15 → 22 px and the date 14 → 20 px, with tracking eased from `0.44`/`0.30` to

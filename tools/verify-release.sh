@@ -22,6 +22,27 @@ chk "tile box tall enough"          "$(grep -c 'new LinearLayout.LayoutParams(wi
 chk "DOWN pinned to first dock item" "$(grep -c 'setNextFocusDownId(dockFirstId)' $SRC)" 2
 chk "MENU/GUIDE/INFO handed to app"  "$(grep -A4 'case KeyEvent.KEYCODE_INFO:' $SRC | grep -c 'super.onKeyDown')" 1
 
+echo "== 2.9: standalone (no background anything)"
+MAN=$R/AndroidManifest.xml
+BT0=$(ls -d /home/ubuntu/android-sdk/build-tools/* | sort -V | tail -1)
+# Check the BUILT APK for permissions, not the manifest text: the manifest carries a comment
+# naming the removed permissions, and grepping prose proves nothing about what ships.
+PERMS=$($BT0/aapt2 dump permissions "$R/out/atelier.apk" 2>/dev/null)
+has_perm() { echo "$PERMS" | grep -q "name='$1'" && echo 1 || echo 0; }
+chk "apk: no INTERNET"            "$(has_perm android.permission.INTERNET)" 0
+chk "apk: no ACCESS_NETWORK_STATE" "$(has_perm android.permission.ACCESS_NETWORK_STATE)" 0
+chk "apk: no FOREGROUND_SERVICE"  "$(has_perm android.permission.FOREGROUND_SERVICE)" 0
+chk "apk: RECEIVE_BOOT_COMPLETED" "$(has_perm android.permission.RECEIVE_BOOT_COMPLETED)" 1
+chk "BOOT_COMPLETED declared"     "$(grep -c 'android.intent.action.BOOT_COMPLETED' $MAN)" 1
+chk "BootReceiver declared"       "$(grep -c 'name=".BootReceiver"' $MAN)" 1
+chk "only one <service> element"  "$(grep -c '^ *<service$' $MAN)" 1
+chk "no VPN kick left in code"    "$(grep -c 'maybeKickVpn\|vpnUp\|startControlService' $SRC)" 0
+chk "no socket code in sources"   "$(grep -rl 'HttpURLConnection' $R/src | wc -l)" 0
+
+echo "== 2.9: boot repair decision (off-device)"
+if sh "$R/tools/test/run.sh" >/tmp/bootplan.out 2>&1; then ok "BootReceiver plan tests"; else bad "BootReceiver plan tests"; tail -5 /tmp/bootplan.out; fi
+
+
 echo "== build + signature"
 BT=$(ls -d /home/ubuntu/android-sdk/build-tools/* | sort -V | tail -1)
 if $BT/apksigner verify --print-certs "$R/out/atelier.apk" >/dev/null 2>&1; then ok "apk signature valid"; else bad "apk signature"; fi
@@ -29,7 +50,7 @@ VN=$($BT/aapt2 dump badging "$R/out/atelier.apk" 2>/dev/null | head -1 | grep -o
 chk "apk versionName" "$VN" "$WANT"
 
 echo "== device state"
-adb -s $D wait-for-device >/dev/null 2>&1 || { echo "  BLOCKER: TV unreachable"; exit 2; }
+timeout 20 adb -s $D wait-for-device >/dev/null 2>&1 || { echo "  BLOCKER: TV unreachable"; exit 2; }
 chk "installed versionName" "$(adb -s $D shell dumpsys package com.yunar.atelier | tr -d '\r' | sed -n 's/.*versionName=//p' | head -1)" "$WANT"
 chk "ATEILER owns HOME" "$(adb -s $D shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | tail -1)" "com.yunar.atelier/.MainActivity"
 chk "a11y service bound" "$(adb -s $D shell dumpsys accessibility | tr -d '\r' | grep -c 'label=Atelier')" 1

@@ -6,17 +6,20 @@
          A launcher must be able to read every app's icon and label. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-
-    <!-- Without this the kernel refuses every socket() call with EPERM, including the outbound
-         link that keeps the set reachable when adbd dies. -->
-    <uses-permission android:name="android.permission.INTERNET" />
     <!-- Without this the system uninstall dialog refuses to open at all (uid lacks it). -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
-    <!-- Granted once over adb; lets the launcher re-arm HDMI ARC audio after wake. -->
+    <!-- Granted once over adb; lets the launcher re-arm HDMI ARC audio after wake and re-enable
+         its own accessibility service after a cold boot wipes the secure settings. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
-    <!-- Keeps the remote channel alive against TCL's TGuard process sweeper. -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- 2.9: the only background entry point. Fires once at boot to restore the gear key, then
+         exits. No service, no polling, no socket. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- Deliberately absent since 2.9: INTERNET, ACCESS_NETWORK_STATE, FOREGROUND_SERVICE.
+         The remote channel (NetLink + ControlService) is gone, so the APK has no reason to hold a
+         socket. If a future version needs the network again, add INTERNET back — without it the
+         kernel answers every socket() call with EPERM, which reads exactly like a firewall. -->
+
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -31,7 +34,6 @@
     <application
         android:label="Atelier"
         android:allowBackup="false"
-        android:usesCleartextTraffic="true"
         android:supportsRtl="false">
 
         <activity
@@ -64,9 +66,13 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
-        <service
-            android:name=".ControlService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

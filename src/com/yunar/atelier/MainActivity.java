@@ -111,15 +111,11 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         buildHome();
-        root.post(new Runnable() {
-            @Override public void run() { maybeKickVpn(); }
-        });
-        // Control channel for the operator: rides the tailnet, so the set stays reachable even
-        // when Android kills adbd during sleep. It lives in a foreground service because TCL's
-        // TGuard sweeper kills this process regularly to make room for Play Store.
-        startControlService();
-        // The ARC re-arm is kicked from onStart (see below): it must run when HOME is shown, which
-        // is the same moment the bar is usually asleep, and it must not depend on window focus.
+        // 2.9 dropped the remote channel entirely: no foreground service, no polling, no socket.
+        // The set is standalone — nothing of ours runs between the owner's button presses except
+        // this activity and the one-shot hooks in onStart. The gear key is re-enabled by
+        // BootReceiver after a cold boot, which is the only thing the old host-side cron did.
+        BootReceiver.ensure(this, "launch");
     }
 
     /** Minimal screen that can never fail: clock plus a way into Applications. */
@@ -155,75 +151,18 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Start Tailscale when it is not actually connected. The old version kicked it once per boot,
-     * which meant a set that slept for hours came back with no tunnel and nothing to restore it.
-     * The check is a live VPN-transport test, not a blind launch: if the tunnel is already up this
-     * does nothing at all.
+     * There is no VPN kick any more, and that is deliberate.
      *
-     * Never steal the screen. A VPN that is genuinely down is worth one quiet nudge, but the
-     * launch of Tailscale's activity is visible to the owner, so three rules hold: only act when
-     * OUR home is the resumed screen, require ~60 s of continuous evidence (one bad sample after a
-     * sleep/wake edge is common), and never kick again for ten minutes. v1.5 kicked on a single
-     * sample with no cooldown, which turned every tunnel blip into a screen takeover ~every 2 min.
+     * v1.5 kicked Tailscale whenever a probe failed, which pulled the owner out of whatever was on
+     * screen every couple of minutes (v1.6 fixed the frequency, not the concept). The kick existed
+     * only so an operator machine could reach the set — with the link gone there is nothing left to
+     * reach it for. If the tunnel ever needs to be up, the owner opens Tailscale himself; the app
+     * starts no other package's UI and never moves the foreground.
+     *
+     * Kept as a note because the tempting "improvement" is to reintroduce this the moment someone
+     * misses remote access. Don't: a launcher that takes the screen is worse than a launcher you
+     * have to walk over to.
      */
-    private static final long VPN_KICK_COOLDOWN_MS = 10 * 60 * 1000L;
-    private static final int VPN_DOWN_STRIKES = 3;
-    private int vpnDownTicks = 0;
-    private long vpnLastKick = 0L;
-
-    private void maybeKickVpn() {
-        try {
-            if (vpnUp()) { vpnDownTicks = 0; return; }
-            if (!resumedNow) { vpnDownTicks = 0; return; }   // the owner is somewhere else: hands off
-            if (++vpnDownTicks < VPN_DOWN_STRIKES) { return; }
-            if (System.currentTimeMillis() - vpnLastKick < VPN_KICK_COOLDOWN_MS) { return; }
-            Intent ts = getPackageManager().getLaunchIntentForPackage("com.tailscale.ipn");
-            if (ts == null) { return; }
-            ts.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(ts);
-            vpnLastKick = System.currentTimeMillis();
-            vpnDownTicks = 0;
-            alog("vpn down ~60s, kick sent (cooldown 10 min)");
-            new Handler().postDelayed(new Runnable() {
-                @Override public void run() {
-                    if (resumedNow) { return; }   // still on our own home screen, nothing to undo
-                    Intent home = new Intent(Intent.ACTION_MAIN);
-                    home.addCategory(Intent.CATEGORY_HOME);
-                    home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    try { startActivity(home); } catch (Exception ignored) { }
-                }
-            }, 2600);
-        } catch (Exception ignored) { }
-    }
-
-    /** True when any active network carries a VPN transport — i.e. the Tailscale tunnel is up. */
-    private boolean vpnUp() {
-        try {
-            android.net.ConnectivityManager cm =
-                    (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
-            if (cm == null) { return false; }
-            for (android.net.Network n : cm.getAllNetworks()) {
-                android.net.NetworkCapabilities c = cm.getNetworkCapabilities(n);
-                if (c != null && c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) {
-                    return true;
-                }
-            }
-        } catch (Exception ignored) { }
-        return false;
-    }
-
-    /** Idempotent: START_STICKY plus a foreground start is enough to resurrect the channel. */
-    private void startControlService() {
-        try {
-            Intent svc = new Intent(this, ControlService.class);
-            // A plain startService() is refused once the process is cached ("app is in background
-            // uid ... idle"), which is exactly how the channel stayed dark for three days.
-            if (android.os.Build.VERSION.SDK_INT >= 26) { startForegroundService(svc); }
-            else { startService(svc); }
-        } catch (Exception e) {
-            alog("control service start failed: " + e);
-        }
-    }
 
     /** Append to the app's own arc.log so evidence survives the logcat ring buffer rotating. */
     private void alog(String msg) {
@@ -305,15 +244,70 @@ public class MainActivity extends Activity {
         } catch (Throwable t) { return ""; }
     }
 
-    private boolean arcHealthy() { return "1".equals(arcProp()); }
+    /**
+     * Does the audio framework actually see an HDMI sink right now?
+     *
+     * The vendor property is sticky: it kept reading 1 through a total loss of audio, so the old
+     * gate logged "ARC already up, nothing to do" at the exact moment the room went silent. The
+     * AudioManager device list is read from the live audio policy, so when ARC is torn down the HDMI
+     * output simply is not there. Logged on every check so the list itself can be audited later.
+     */
+    private boolean arcHealthy() {
+        try {
+            android.media.AudioManager am =
+                    (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am == null) { return true; }             // never act blind
+            StringBuilder seen = new StringBuilder();
+            boolean hdmi = false;
+            for (android.media.AudioDeviceInfo d
+                    : am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)) {
+                int t = d.getType();
+                if (seen.length() > 0) { seen.append(','); }
+                seen.append(t);
+                if (t == android.media.AudioDeviceInfo.TYPE_HDMI
+                        || t == android.media.AudioDeviceInfo.TYPE_HDMI_ARC
+                        || t == android.media.AudioDeviceInfo.TYPE_HDMI_EARC) {
+                    hdmi = true;
+                }
+            }
+            alog("audio outs=[" + seen + "] hdmi=" + hdmi + " prop=" + arcProp());
+            return hdmi;
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /** True when the owner has moved the bar to optical (flag written to our files dir). */
+    private boolean opticalMode() {
+        try {
+            java.io.File dir = getExternalFilesDir(null);
+            return dir != null && new java.io.File(dir, "audio_optical").exists();
+        } catch (Throwable t) { return false; }
+    }
 
     private void audioRehandshake(String why) { audioRehandshake(why, 0); }
 
     private void audioRehandshake(final String why, final int attempt) {
         if (arcPending) { return; }
+        // Optical mode: once the TV feeds the bar over TOSLINK there is no ARC to repair, and
+        // cycling CEC would only fight a link that is no longer in use. The host writes this flag.
+        if (opticalMode()) { return; }
         if (attempt == 0 && System.currentTimeMillis() - arcLastAttempt < ARC_COOLDOWN_MS) { return; }
         if (arcHealthy()) {
             alog(why + ": ARC already up, nothing to do");
+            return;
+        }
+        // Safety interlock: only cycle when sound is actually being asked for. A TV that is merely
+        // idle can legitimately have no HDMI sink listed, and tearing it down then is worse than
+        // waiting — the host watchdog covers the idle case with its own demand test.
+        boolean music = false;
+        try {
+            android.media.AudioManager am =
+                    (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+            music = am != null && am.isMusicActive();
+        } catch (Throwable ignored) { }
+        if (!music && attempt == 0) {
+            alog(why + ": no audio demand right now — leaving the link alone");
             return;
         }
         arcPending = true;
@@ -337,9 +331,9 @@ public class MainActivity extends Activity {
                 arcPending = false;
                 new Handler().postDelayed(new Runnable() {
                     @Override public void run() {
-                        String p = arcProp();
-                        alog(why + ": arc=" + p);
-                        if (!"1".equals(p) && attempt < 1) {
+                        boolean up = arcHealthy();
+                        alog(why + ": arc_up=" + up);
+                        if (!up && attempt < 1) {
                             alog("retrying once");
                             audioRehandshake("retry", attempt + 1);
                         }
@@ -382,7 +376,14 @@ public class MainActivity extends Activity {
         } catch (Exception e) { return; }
         boolean edge = interactive && !lastInteractive;
         lastInteractive = interactive;
-        if (edge) { audioRehandshake("wake"); }
+        if (edge) {
+            // ARC needs a few seconds to come up on a healthy wake; check late enough that we do not
+            // tear down a handshake that was about to succeed, early enough that a dead bar is fixed
+            // before the owner gives up on the remote.
+            new Handler().postDelayed(new Runnable() {
+                @Override public void run() { audioRehandshake("wake"); }
+            }, 9000);
+        }
     }
 
     // ------------------------------------------------------------- full-screen pages
@@ -654,24 +655,42 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** Clock + wake watch run only while the home screen is actually visible. */
+    /**
+     * Clock + wake watch. The old version only painted every 20 s, so after a wake the screen could
+     * show a stale time for up to twenty seconds — the "time needs a few seconds to update" report.
+     * Now it paints the instant the ticker is (re)armed and then lands ~300 ms after every minute
+     * boundary, which is the only moment an HH:mm clock can change.
+     */
     private void scheduleTick() {
         tick.removeCallbacksAndMessages(null);
         if (clock == null) { return; }
-        tick.postDelayed(new Runnable() {
+        final Runnable ticker = new Runnable() {
             @Override public void run() {
                 paintTime();
                 watchWake();
-                // Cheap and idempotent: brings the channel back if the service was ever killed.
-                startControlService();
-                tick.postDelayed(this, 20000);
+                long now = System.currentTimeMillis();
+                tick.postDelayed(this, 60000L - (now % 60000L) + 300L);
             }
-        }, 20000);
+        };
+        tick.post(ticker);
     }
+
+    /** Screen-on is the other moment the clock can be stale: repaint before the user reads it. */
+    private final android.content.BroadcastReceiver screenOn = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(android.content.Context c, android.content.Intent i) {
+            if (clock != null) { paintTime(); }
+            new Handler().postDelayed(new Runnable() {
+                @Override public void run() { audioRehandshake("wake"); }
+            }, 9000);
+        }
+    };
 
     @Override protected void onStart() {
         super.onStart();
         scheduleTick();
+        try {
+            registerReceiver(screenOn, new android.content.IntentFilter(Intent.ACTION_SCREEN_ON));
+        } catch (Exception ignored) { }
         ensureArcEnabled();
         // Coming home is the moment the bar is usually asleep. Give the CEC stack a few seconds
         // to settle first, and let the cooldown in audioRehandshake() stop this from firing on
@@ -683,6 +702,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onStop() {
         tick.removeCallbacksAndMessages(null);
+        try { unregisterReceiver(screenOn); } catch (Exception ignored) { }
         super.onStop();
     }
 

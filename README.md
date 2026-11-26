@@ -26,9 +26,12 @@ repo.
 - **Vendor gear key**: an accessibility service catches the remote's gear key (vendor keycode
   `4077`, *not* `KEYCODE_SETTINGS`) from **any** foreground app — single press opens TCL's quick
   panel, double press opens full TV Settings. MENU / GUIDE are deliberately left to the app.
-- **Remote link** (see below): the app dials out to your machine so the set stays reachable even
-  after Android kills `adbd` in deep sleep, and it restarts Tailscale only when the tunnel is
-  actually down.
+- **Gear key survives a cold boot**: the service that catches the beam is enabled again by the app
+  itself, once, on `BOOT_COMPLETED` — this TCL firmware wipes the secure settings on a cold start.
+  No watcher, no host, no polling: see `BootReceiver`.
+- **Standalone by design** (2.9): no background service, no polling, no socket, no network
+  permission. Nothing of ours runs between your button presses. Updates are a deliberate act:
+  install the new APK, grant the one permission, done — see *Update* below.
 - **Optional — HDMI ARC repair**: for sets whose soundbar sits in CEC standby while the TV keeps the
   route pinned to ARC. This is a *good to have*, not a headline feature: many setups never need it,
   and the fix is intentionally inert unless the link is already broken. Read
@@ -84,8 +87,8 @@ Details that matter for the VPN path:
   renames the node to anything.
 - `adb` over TCP goes **offline while the TV sleeps**. Wake the set, then reconnect.
 - Tailscale on Android TV is an app, not a boot service: after a reboot nothing is reachable until
-  it is started. That is what the launcher's boot kick is for — it starts Tailscale once per boot
-  and re-issues HOME only if another activity took over.
+  it is started. Since 2.9 the launcher does not start it for you — open Tailscale on the TV when
+  you want the set reachable, then close it when you are done.
 - Never expose port 5555 to the internet. Either keep it on the LAN or reach it through the tailnet
   and restrict it with ACLs.
 
@@ -192,26 +195,42 @@ adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c 
 adb uninstall com.yunar.atelier
 ```
 
-## Remote control after the set sleeps (portable)
+## Updating the set (no background anything)
 
-Android kills `adbd` on deep sleep and many vendor firmwares never restart the TCP listener, so
-`adb connect` comes back `offline` until a human re-toggles Developer options. An app cannot fix
-that without root. The fix here inverts the direction: **the launcher dials out**, so nothing
-inbound has to reach the TV at all.
+Until 2.9 this project carried a remote-control channel: the launcher dialled out to an operator
+machine every 8 seconds, inside a foreground service, so the set stayed reachable after Android
+killed `adbd` in deep sleep. **2.9 removes it.** The reasons are worth keeping, because the
+temptation to add it back will return:
 
-- `NetLink.java` POSTs `{state, last_result}` to your machine every ~8 s and receives at most one
-  whitelisted command in the reply. `ControlService` keeps it in a **foreground service** — on TCL,
-  `TGuardService` reaps idle apps ("killing pkg … is not depends on com.android.vending") and a
-  plain thread disappears within a minute.
-- Configuration lives outside the APK, in the app's external files dir: `link.host`
-  (`"<agent-host>:7391"`) and `link.token`. Missing either one means "no link", never a crash.
-- `~/atelier-link/atelier_link.py` is the reference rendezvous: token-auth `/sync` for the TV, plus
-  an admin port bound to **localhost only** to enqueue commands and read the last state.
-- State is read with app APIs (`PowerManager`, `AudioManager`, `persist.tcl.isARCConnect`), because
-  an untrusted uid cannot call `dumpsys` or read `/proc`.
-- Two permissions/traps worth knowing before you debug "the TV blocks sockets": without `INTERNET`
-  **every** `socket()` fails with `EPERM` (it looks exactly like a firewall), and cleartext HTTP
-  needs `android:usesCleartextTraffic="true"` on the application tag.
+- it only existed so a *host* could reach the TV; the set itself gains nothing from it;
+- it kept a permanent notification on screen and a process the vendor sweeper kept killing;
+- it made the launcher's correctness depend on a computer somewhere being awake — and when that
+  computer's cron silently lost `adb`, nothing was repaired for days while every check stayed green.
+
+What replaces it, in full:
+
+| Old (≤2.8) | Now (2.9) |
+|---|---|
+| Foreground service polling a host every 8 s | *nothing* |
+| Host cron re-binding the gear key over `adb` every 3 min | `BootReceiver` restores it once per boot, on the device |
+| Host cron repairing ARC audio every minute over `adb` | the launcher's own wake/onStart hooks (already shipped) |
+| `INTERNET`, `ACCESS_NETWORK_STATE`, `FOREGROUND_SERVICE` | none of them — the APK holds no socket |
+
+So an update is a deliberate act, done when you decide to do it:
+
+```sh
+# the TV must be reachable: adb over the LAN, or open Tailscale on the TV first
+adb connect <TV_IP>:5555
+sh tools/install.sh <TV_IP> out/atelier.apk
+```
+
+`tools/install.sh` is the whole update: `install -r`, re-grant `WRITE_SECURE_SETTINGS` (an
+`adb install` always drops it), re-assert the auto-start appop, then read the state back off the
+device. Nothing needs to stay running afterwards — not on the TV, not on your machine.
+
+**If you subscribe to the tailnet, remember the trade:** with no kick in the app, Tailscale on the
+TV is started by you, not by the launcher. Winning that back means reintroducing a launcher that
+can take the screen, which is exactly what 2.5–1.6 spent three releases undoing.
 
 ## Does it work on other TVs, and with other agents?
 
@@ -233,25 +252,24 @@ your own photo, ideally 3840x2160 or larger if your panel is 4K.
 ```
 src/com/yunar/atelier/MainActivity.java   home screen, pages, key handling
 src/com/yunar/atelier/AtelierA11y.java    accessibility service for the vendor gear key
+src/com/yunar/atelier/BootReceiver.java   one-shot gear-key restore after a cold boot
 res/                                      strings + accessibility service config
 AndroidManifest.xml                       permissions, HOME + LEANBACK intent filters
 build.sh                                  aapt2 + javac + d8 + zipalign + apksigner
+tools/test/                               off-device JVM test for BootReceiver's repair decision
 tools/install.sh, tools/uninstall.sh      verified install / safe removal
 tools/*.sh                                read-only diagnostics (storage, CEC audio, wake)
 docs/DEVICE-NOTES.md                      the TCL-specific findings, in detail
 docs/COMPATIBILITY.md                     UNIVERSAL vs TCL vs UNTESTED, per piece
 docs/AUDIO-ARC.md                         optional soundbar repair (not needed by everyone)
 docs/AGENT-PLAYBOOK.md                    driving this repo with any AI agent
-src/com/yunar/atelier/NetLink.java        outbound link: keeps the set reachable when adbd dies
-src/com/yunar/atelier/ControlService.java foreground service that keeps that link alive
-tools/link/                               reference agent host (Python 3, stdlib only)
 assets/bg.jpg                             the bundled backdrop (1920x1080)
 ```
 
 ## Versions
 
 Each shipped build has a git tag and a line in [CHANGELOG.md](CHANGELOG.md), so anyone can see what
-changed between two versions. Current build: **2.6 (code 17)**.
+changed between two versions. Current build: **2.9 (code 20)**.
 
 ## Licence
 
