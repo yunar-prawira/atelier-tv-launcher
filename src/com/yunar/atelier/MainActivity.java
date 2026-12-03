@@ -47,11 +47,17 @@ import java.util.Locale;
  */
 public class MainActivity extends Activity {
 
-    private static final int INK = 0xFFF6F3EE;
-    private static final int GOLD = 0xFFC8A96A;
-    /** take5 ring: champagne gold, brighter than the hairline so the focus survives a lit photo. */
-    private static final int RING = 0xFFE0B93F;
-    private static final int LABEL = 0xFFC6C1B9;
+    // Palette of the theme on screen (2.10). Not final: applyTheme() sets them before every build,
+    // so every view built after that picks up the theme without threading it through each helper.
+    // ATELIER's values are the take5 originals: champagne ring brighter than the hairline so focus
+    // survives a lit photo.
+    private static int INK = 0xFFF6F3EE;
+    private static int GOLD = 0xFFC8A96A;
+    private static int RING = 0xFFE0B93F;
+    private static int LABEL = 0xFFC6C1B9;
+    private static int RULE = 0x99C9A227;
+    /** The theme the current home view was built with. */
+    private Theme theme = Theme.ATELIER;
     private static final int MAX_ROW = 6;   // home row = 6 apps + the ALL APPS door; the rest live in the drawer
 
     private static final String QUICK_PANEL = "com.tcl.suspension";
@@ -109,6 +115,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        Logs.installCrashLog(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         buildHome();
         // 2.9 dropped the remote channel entirely: no foreground service, no polling, no socket.
@@ -164,17 +171,10 @@ public class MainActivity extends Activity {
      * have to walk over to.
      */
 
-    /** Append to the app's own arc.log so evidence survives the logcat ring buffer rotating. */
+    /** Append to the app's own arc.log (bounded, see Logs) so evidence outlives the logcat ring. */
     private void alog(String msg) {
         android.util.Log.i(TAG_AUDIO, msg);
-        try {
-            File dir = getExternalFilesDir(null);
-            if (dir == null) { return; }
-            java.io.FileWriter w = new java.io.FileWriter(new File(dir, "arc.log"), true);
-            w.write(stamp() + " " + msg + "\n");
-            w.flush();
-            w.close();
-        } catch (Exception ignored) { }
+        Logs.append(this, "arc.log", msg);
     }
 
     @Override
@@ -230,10 +230,6 @@ public class MainActivity extends Activity {
     private static final long ARC_GAP_MS = 15000L;
     private static final long ARC_COOLDOWN_MS = 5 * 60 * 1000L;
     private long arcLastAttempt = 0L;
-
-    private static String stamp() {
-        return new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(new Date());
-    }
 
     /** persist.tcl.isARCConnect reads 1 when the vendor HAL has the ARC channel up. */
     private String arcProp() {
@@ -455,10 +451,11 @@ public class MainActivity extends Activity {
         pageOpenedAt = System.currentTimeMillis();   // swallow the key-up that triggered this rebuild
         order = reconcile(readOrder());
         tileViews.clear();
+        applyTheme(currentTheme());
 
         root = new FrameLayout(this);
         root.setClipChildren(false);
-        root.addView(new Stage(), new FrameLayout.LayoutParams(-1, -1));
+        root.addView(new Stage(theme), new FrameLayout.LayoutParams(-1, -1));
 
         // ---- header (mockup D): greeting / clock / hairline / date, right aligned ----
         LinearLayout header = new LinearLayout(this);
@@ -486,7 +483,7 @@ public class MainActivity extends Activity {
         header.addView(clock, clp);
 
         View rule = new View(this);
-        rule.setBackgroundColor(0x99C9A227);
+        rule.setBackgroundColor(RULE);
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(px(300), Math.max(1, px(1)));
         rlp.topMargin = px(18);
         rlp.gravity = Gravity.END;
@@ -608,6 +605,9 @@ public class MainActivity extends Activity {
         dock.addView(dockItem("SETUP", new Runnable() {
             @Override public void run() { showSetup(); }
         }));
+        dock.addView(dockItem("THEME", new Runnable() {
+            @Override public void run() { showThemes(); }
+        }));
         dock.addView(dockItem(editMode ? "DONE" : "EDIT", new Runnable() {
             @Override public void run() { editMode = !editMode; buildHome(); }
         }));
@@ -668,6 +668,7 @@ public class MainActivity extends Activity {
             @Override public void run() {
                 paintTime();
                 watchWake();
+                if (maybeSwitchTheme()) { return; }   // buildHome() re-armed the ticker itself
                 long now = System.currentTimeMillis();
                 tick.postDelayed(this, 60000L - (now % 60000L) + 300L);
             }
@@ -709,15 +710,258 @@ public class MainActivity extends Activity {
     private void paintTime() {
         Date now = new Date();
         clock.setText(timeFmt.format(now));                     // HH:mm — 24 hour, always
-        if (greeting != null) {
-            int h = Integer.parseInt(new java.text.SimpleDateFormat("H", Locale.US).format(now));
-            greeting.setText(h < 5 ? "GOOD NIGHT"
-                    : h < 11 ? "GOOD MORNING"
-                    : h < 17 ? "GOOD AFTERNOON"
-                    : h < 21 ? "GOOD EVENING"
-                    : "GOOD NIGHT");
-        }
+        if (greeting != null) { greeting.setText(greetingFor(now, theme)); }
         dateline.setText(dateFmt.format(now).toUpperCase(Locale.US));
+    }
+
+    // ------------------------------------------------------------- themes (2.10)
+
+    /** Saved choice from theme.txt: "auto" (default) or a theme id. Cached; read once per build. */
+    private String themeChoice = Theme.AUTO;
+
+    private static int[] ymd(Date now) {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        c.setTime(now);
+        return new int[]{c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH) + 1,
+                c.get(java.util.Calendar.DAY_OF_MONTH)};
+    }
+
+    /** The theme for the saved choice today. Never throws: anything odd lands on ATELIER. */
+    private Theme themeFor(String choice) {
+        try {
+            int[] t = ymd(new Date());
+            Theme th = Theme.resolve(choice, t[0], t[1], t[2]);
+            return th == null ? Theme.ATELIER : th;
+        } catch (Throwable odd) {
+            return Theme.ATELIER;
+        }
+    }
+
+    private Theme currentTheme() {
+        themeChoice = readThemeChoice();
+        return themeFor(themeChoice);
+    }
+
+    private void applyTheme(Theme t) {
+        theme = t == null ? Theme.ATELIER : t;
+        INK = theme.ink;
+        GOLD = theme.accent;
+        RING = theme.ring;
+        LABEL = theme.label;
+        RULE = theme.rule;
+    }
+
+    /** "GOOD AFTERNOON" plus the occasion when the theme on screen matches today's date. */
+    private static String greetingFor(Date now, Theme t) {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        c.setTime(now);
+        int h = c.get(java.util.Calendar.HOUR_OF_DAY);
+        String part = h < 5 ? "GOOD NIGHT"
+                : h < 11 ? "GOOD MORNING"
+                : h < 17 ? "GOOD AFTERNOON"
+                : h < 21 ? "GOOD EVENING"
+                : "GOOD NIGHT";
+        int[] d = ymd(now);
+        String occ = Theme.occasion(t, d[0], d[1], d[2]);
+        return occ == null ? part : part + "  \u00B7  " + occ;
+    }
+
+    /**
+     * AUTO crosses a date edge (1 Dec, 3 Jan, Imlek window, August) while HOME sits on screen.
+     * Rebuild once, only when nothing is open, so a page or Move in progress is never yanked away.
+     * Returns true when it rebuilt (the caller must not re-arm its own ticker: buildHome did).
+     */
+    private boolean maybeSwitchTheme() {
+        if (page != null || menu != null || moveMode || editMode) { return false; }
+        Theme want = themeFor(themeChoice);
+        if (want == theme) { return false; }
+        android.util.Log.i("ATELIER_THEME", "date edge: " + theme.id + " -> " + want.id);
+        buildHome();
+        return true;
+    }
+
+    private String readThemeChoice() {
+        File f = homeDir() == null ? null : new File(homeDir(), "theme.txt");
+        if (f == null || !f.exists()) { return Theme.AUTO; }
+        BufferedReader r = null;
+        try {
+            r = new BufferedReader(new FileReader(f));
+            String line = r.readLine();
+            if (line == null) { return Theme.AUTO; }
+            line = line.trim().toLowerCase(Locale.US);
+            return Theme.byId(line) != null ? line : Theme.AUTO;   // junk = AUTO, never a crash
+        } catch (Exception e) {
+            return Theme.AUTO;
+        } finally { if (r != null) { try { r.close(); } catch (Exception ignored) { } } }
+    }
+
+    /** tmp + fsync + rename, the same as apps.txt: a power cut cannot leave half a word. */
+    private void writeThemeChoice(String choice) {
+        File dir = homeDir();
+        if (dir == null) { return; }
+        File f = new File(dir, "theme.txt");
+        File tmp = new File(dir, "theme.txt.tmp");
+        java.io.FileOutputStream fos = null;
+        try {
+            fos = new java.io.FileOutputStream(tmp, false);
+            fos.write((choice + "\n").getBytes("UTF-8"));
+            fos.getFD().sync();
+            fos.close();
+            fos = null;
+            if (!tmp.renameTo(f)) {
+                android.util.Log.e("ATELIER_THEME", "could not promote theme.txt.tmp");
+                return;
+            }
+            themeChoice = choice;
+        } catch (Exception e) {
+            android.util.Log.e("ATELIER_THEME", "writeThemeChoice failed", e);
+        } finally { if (fos != null) { try { fos.close(); } catch (Exception ignored) { } } }
+    }
+
+    /**
+     * THEME page. Full screen like Setup (an overlay never holds D-pad focus on this firmware),
+     * with its own Stage behind the list so moving the focus previews the look live: backdrop
+     * tint, ornaments, greeting, clock, rule and the focused chip. OK saves and rebuilds HOME
+     * once; BACK leaves everything as it was. Preview only invalidates one view: the photo is
+     * cached, nothing is decoded per key press.
+     */
+    private void showThemes() {
+        final String saved = readThemeChoice();
+        final int[] today = ymd(new Date());
+        final Theme seasonal = Theme.seasonal(today[0], today[1], today[2]);
+
+        FrameLayout pageView = new FrameLayout(this);
+        final Stage stage = new Stage(themeFor(saved));
+        pageView.addView(stage, new FrameLayout.LayoutParams(-1, -1));
+
+        // ---- preview header, same geometry as HOME
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setGravity(Gravity.END);
+        final TextView pGreet = new TextView(this);
+        pGreet.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(22));
+        pGreet.setAlpha(0.62f);
+        pGreet.setLetterSpacing(0.34f);
+        pGreet.setIncludeFontPadding(false);
+        header.addView(pGreet);
+        final TextView pClock = new TextView(this);
+        pClock.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(280));
+        pClock.setTypeface(Typeface.create("serif", Typeface.NORMAL));
+        pClock.setIncludeFontPadding(false);
+        pClock.setLetterSpacing(-0.045f);
+        pClock.setShadowLayer(Math.max(4f, px(6)), 0, 0, 0x66000000);
+        pClock.setText(timeFmt.format(new Date()));
+        LinearLayout.LayoutParams pclp = new LinearLayout.LayoutParams(-2, -2);
+        pclp.topMargin = px(12);
+        header.addView(pClock, pclp);
+        final View pRule = new View(this);
+        LinearLayout.LayoutParams prlp = new LinearLayout.LayoutParams(px(300), Math.max(1, px(1)));
+        prlp.topMargin = px(18);
+        prlp.gravity = Gravity.END;
+        header.addView(pRule, prlp);
+        FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(-2, -2);
+        hlp.gravity = Gravity.TOP | Gravity.END;
+        hlp.setMargins(0, px(64), px(88), 0);
+        pageView.addView(header, hlp);
+
+        // ---- the list, bottom left where the app row would be
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        final TextView head = new TextView(this);
+        head.setText("THEME");
+        head.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        head.setLetterSpacing(0.36f);
+        col.addView(head);
+
+        final String[] ids = new String[Theme.ALL.length + 1];
+        final Theme[] looks = new Theme[ids.length];
+        ids[0] = Theme.AUTO;
+        looks[0] = seasonal;
+        for (int i = 0; i < Theme.ALL.length; i++) { ids[i + 1] = Theme.ALL[i].id; looks[i + 1] = Theme.ALL[i]; }
+
+        final List<TextView> rows = new ArrayList<TextView>();
+        for (int i = 0; i < ids.length; i++) {
+            final String id = ids[i];
+            final Theme look = looks[i];
+            String text = i == 0
+                    ? "AUTO  \u00B7  follows the calendar, today " + seasonal.name
+                    : look.name + "  \u00B7  " + look.subtitle;
+            if (id.equals(saved)) { text = text + "      IN USE"; }
+            final TextView row = new TextView(this);
+            row.setText(text);
+            row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            row.setTextColor(0xFFE2DDD5);
+            row.setPadding(dp(22), dp(12), dp(22), dp(12));
+            row.setFocusable(true);
+            row.setFocusableInTouchMode(true);
+            row.setShadowLayer(dp(4), 0, 0, 0xCC000000);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.topMargin = dp(8);
+            row.setLayoutParams(lp);
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (pageJustOpened()) { return; }
+                    writeThemeChoice(id);
+                    android.util.Log.i("ATELIER_THEME", "saved " + id);
+                    buildHome();
+                }
+            });
+            row.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+                @Override public void onFocusChange(View v, boolean focused) {
+                    if (!focused) { return; }
+                    try {
+                        stage.setLook(look);
+                        int[] d = ymd(new Date());
+                        String occ = Theme.occasion(look, d[0], d[1], d[2]);
+                        String part = greetingFor(new Date(), Theme.ATELIER);
+                        pGreet.setText(occ == null ? part : part + "  \u00B7  " + occ);
+                        pGreet.setTextColor(look.ink);
+                        pClock.setTextColor(look.ink);
+                        pRule.setBackgroundColor(look.rule);
+                        head.setTextColor(look.accent);
+                        for (TextView r : rows) {
+                            r.setBackground(chipFrame(look.accent));
+                            r.setTextColor(r == v ? 0xFF14110C : 0xFFE2DDD5);
+                            r.setShadowLayer(r == v ? 0 : dp(4), 0, 0, 0xCC000000);
+                        }
+                    } catch (Throwable odd) {
+                        android.util.Log.e("ATELIER_THEME", "preview failed", odd);   // never kill HOME over a preview
+                    }
+                }
+            });
+            rows.add(row);
+            col.addView(row);
+        }
+
+        TextView hint = new TextView(this);
+        hint.setText("OK to apply     BACK to keep the current look");
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        hint.setTextColor(0x99F6F3EE);
+        hint.setLetterSpacing(0.14f);
+        LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(-2, -2);
+        hl.topMargin = dp(18);
+        col.addView(hint, hl);
+
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(-2, -2);
+        clp.gravity = Gravity.BOTTOM | Gravity.START;
+        clp.setMargins(px(88), 0, 0, px(56));
+        pageView.addView(col, clp);
+
+        // initial paint: the saved choice, before any focus lands
+        Theme first = themeFor(saved);
+        pGreet.setText(greetingFor(new Date(), first));
+        pGreet.setTextColor(first.ink);
+        pClock.setTextColor(first.ink);
+        pRule.setBackgroundColor(first.rule);
+        head.setTextColor(first.accent);
+        for (TextView r : rows) { r.setBackground(chipFrame(first.accent)); }
+
+        openPage(pageView);
+        // land on the saved choice, not on AUTO, so OK without moving changes nothing
+        int at = 0;
+        for (int i = 0; i < ids.length; i++) { if (ids[i].equals(saved)) { at = i; } }
+        final View target = rows.get(at);
+        pageView.post(new Runnable() { @Override public void run() { target.requestFocus(); } });
     }
 
     // ------------------------------------------------------------- app list io
@@ -1646,12 +1890,14 @@ public class MainActivity extends Activity {
         return d;
     }
 
-    private StateListDrawable chipFrame() {
+    private StateListDrawable chipFrame() { return chipFrame(GOLD); }
+
+    private StateListDrawable chipFrame(int accent) {
         StateListDrawable d = new StateListDrawable();
         GradientDrawable on = new GradientDrawable();
-        on.setColor(GOLD);
+        on.setColor(accent);
         on.setCornerRadius(dp(18));
-        on.setStroke(dp(1), GOLD);
+        on.setStroke(dp(1), accent);
         GradientDrawable off = new GradientDrawable();
         off.setColor(0x14FFFFFF);
         off.setCornerRadius(dp(18));
@@ -1832,69 +2078,279 @@ public class MainActivity extends Activity {
         return washPaint;
     }
 
+    /**
+     * The bundled backdrop, decoded once per process. buildHome() runs on every edit, every Move
+     * step (each Left/Right press), on resume and now on every theme apply; each run used to decode
+     * bg.jpg again (~4 MB of fresh bitmap) and also load the system wallpaper it never drew. On a
+     * 2 GB set that is GC pauses right while the D-pad is moving, and the classic road to an OOM.
+     * Decoded at most at screen size, RGB_565. A failed decode (OOM included) gives no photo, never
+     * a crash: the gradient fallback below still draws.
+     */
+    private static android.graphics.Bitmap backdropCache;
+    private static boolean backdropTried;
+
+    private android.graphics.Bitmap backdrop() {
+        if (backdropTried) { return backdropCache; }
+        backdropTried = true;
+        java.io.InputStream is = null;
+        try {
+            android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            is = getAssets().open("bg.jpg");
+            android.graphics.BitmapFactory.decodeStream(is, null, bounds);
+            is.close();
+            is = null;
+            int screenW = Math.max(1, getResources().getDisplayMetrics().widthPixels);
+            int sample = 1;
+            while (bounds.outWidth / (sample * 2) >= screenW) { sample *= 2; }
+            android.graphics.BitmapFactory.Options opt = new android.graphics.BitmapFactory.Options();
+            opt.inPreferredConfig = android.graphics.Bitmap.Config.RGB_565;   // 4 MB, not 8
+            opt.inSampleSize = sample;
+            is = getAssets().open("bg.jpg");
+            backdropCache = android.graphics.BitmapFactory.decodeStream(is, null, opt);
+        } catch (Throwable t) {
+            android.util.Log.e("ATELIER_HOME", "backdrop decode failed", t);
+            backdropCache = null;
+        } finally {
+            if (is != null) { try { is.close(); } catch (Exception ignored) { } }
+        }
+        return backdropCache;
+    }
+
+    /** Snow for FESTIVE: fixed seed, so the flakes sit in the same place on every draw. */
+    private static final float[][] SNOW = snowField(78, 1225L);
+
+    private static float[][] snowField(int n, long seed) {
+        java.util.Random r = new java.util.Random(seed);
+        float[][] out = new float[n][4];
+        for (int i = 0; i < n; i++) {
+            float x, y;
+            do {
+                x = r.nextFloat() * 0.60f;                     // left 60%, clear of the clock
+                y = r.nextFloat() * r.nextFloat() * 0.66f;     // denser near the top
+            } while (x > 0.045f && x < 0.185f && y > 0.065f && y < 0.125f);   // keep the wordmark clean
+            out[i][0] = x;
+            out[i][1] = y;
+            out[i][2] = 1.4f + r.nextFloat() * 3.2f;           // radius, px at 1920
+            out[i][3] = 0.25f + r.nextFloat() * 0.55f;         // opacity
+        }
+        return out;
+    }
+
     private class Stage extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint orn = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Path path = new android.graphics.Path();
+        private final android.graphics.RectF oval = new android.graphics.RectF();
         private Drawable wallpaper;
         private Drawable photo;
+        private Theme look;
+        // Shaders depend only on size (and the theme, for the glow): built once, not per draw.
+        private int shW = -1, shH = -1;
+        private Shader scrimClock, scrimRow, scrimCorner, fallbackA, fallbackB, glowShader;
+        private Theme glowFor;
 
-        Stage() {
+        Stage(Theme look) {
             super(MainActivity.this);
             setFocusable(false);
-            try { wallpaper = WallpaperManager.getInstance(MainActivity.this).getDrawable(); }
-            catch (Exception ignored) { wallpaper = null; }
-            try {
-                java.io.InputStream is = getAssets().open("bg.jpg");
-                android.graphics.BitmapFactory.Options opt = new android.graphics.BitmapFactory.Options();
-                opt.inPreferredConfig = android.graphics.Bitmap.Config.RGB_565;   // 4 MB, not 8
-                photo = new android.graphics.drawable.BitmapDrawable(getResources(),
-                        android.graphics.BitmapFactory.decodeStream(is, null, opt));
-                is.close();
-            } catch (Exception ignored) { photo = null; }
+            this.look = look == null ? Theme.ATELIER : look;
+            android.graphics.Bitmap bmp = backdrop();
+            photo = bmp == null ? null : new android.graphics.drawable.BitmapDrawable(getResources(), bmp);
+            if (photo == null) {   // the system wallpaper is only a fallback now
+                try { wallpaper = WallpaperManager.getInstance(MainActivity.this).getDrawable(); }
+                catch (Exception ignored) { wallpaper = null; }
+            }
+        }
+
+        /** Live preview: swap the look and redraw this one view. */
+        void setLook(Theme t) {
+            look = t == null ? Theme.ATELIER : t;
+            invalidate();
+        }
+
+        private void buildShaders(int w, int h) {
+            if (w == shW && h == shH) { return; }
+            shW = w; shH = h;
+            scrimClock = new LinearGradient(w * 0.55f, h * 0.50f, w, 0,
+                    new int[]{0x00000000, 0xC7080809}, new float[]{0f, 1f}, Shader.TileMode.CLAMP);
+            scrimRow = new LinearGradient(0, h * 0.50f, 0, h,
+                    new int[]{0x00000000, 0xDB080809}, new float[]{0f, 1f}, Shader.TileMode.CLAMP);
+            scrimCorner = new LinearGradient(0, 0, w * 0.20f, 0,
+                    new int[]{0x4D080809, 0x00000000}, new float[]{0f, 1f}, Shader.TileMode.CLAMP);
+            fallbackA = new LinearGradient(0, 0, w * 0.25f, h,
+                    new int[]{0xFF0A0A0C, 0xFF131218, 0xFF08080A},
+                    new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
+            fallbackB = new RadialGradient(w * 0.16f, h * 0.20f, Math.max(w, h) * 0.60f,
+                    new int[]{0x16C8A96A, 0x00000000}, null, Shader.TileMode.CLAMP);
+            glowFor = null;
         }
 
         @Override protected void onDraw(Canvas c) {
             int w = getWidth(), h = getHeight();
             if (w == 0 || h == 0) { return; }
+            try {
+                buildShaders(w, h);
+                drawBase(c, w, h);
+                drawTheme(c, w, h);
+            } catch (Throwable odd) {
+                // A drawing bug must cost the decoration, never HOME itself.
+                android.util.Log.e("ATELIER_HOME", "stage draw failed", odd);
+                paint.setShader(null);
+                c.drawColor(0xFF0A0A0C);
+            }
+            paint.setShader(null);
+        }
 
+        private void drawBase(Canvas c, int w, int h) {
             if (photo != null) {
                 photo.setBounds(0, 0, w, h);
                 photo.draw(c);
                 // take5: a light even wash, one diagonal scrim behind the clock (top right) and a
-                // bottom scrim behind the app row. Three draw calls, no blur, no offscreen target.
+                // bottom scrim behind the app row. No blur, no offscreen target.
                 c.drawRect(0, 0, w, h, paintWash(0x24080809));
-                paint.setShader(new LinearGradient(w * 0.55f, h * 0.50f, w, 0,
-                        new int[]{0x00000000, 0xC7080809}, new float[]{0f, 1f}, Shader.TileMode.CLAMP));
+                paint.setShader(scrimClock);
                 c.drawRect(0, 0, w, h * 0.56f, paint);
-                paint.setShader(new LinearGradient(0, h * 0.50f, 0, h,
-                        new int[]{0x00000000, 0xDB080809}, new float[]{0f, 1f}, Shader.TileMode.CLAMP));
+                paint.setShader(scrimRow);
                 c.drawRect(0, h * 0.46f, w, h, paint);
-                paint.setShader(new LinearGradient(0, 0, w * 0.20f, 0,
-                        new int[]{0x4D080809, 0x00000000}, new float[]{0f, 1f}, Shader.TileMode.CLAMP));
+                paint.setShader(scrimCorner);
                 c.drawRect(0, 0, w * 0.20f, h * 0.20f, paint);
                 paint.setShader(null);
                 return;
             }
-
             if (wallpaper != null) {
                 wallpaper.setBounds(0, 0, w, h);
                 wallpaper.draw(c);
-                paint.setShader(new LinearGradient(0, 0, w * 0.55f, h,
-                        new int[]{0xA6080809, 0x8C0A0A0C, 0xD9080809},
-                        new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
-                c.drawRect(0, 0, w, h, paint);
-                paint.setShader(new RadialGradient(w * 0.16f, h * 0.18f, Math.max(w, h) * 0.55f,
-                        new int[]{0x1AC8A96A, 0x00000000}, null, Shader.TileMode.CLAMP));
-                c.drawRect(0, 0, w, h, paint);
-            } else {
-                paint.setShader(new LinearGradient(0, 0, w * 0.25f, h,
-                        new int[]{0xFF0A0A0C, 0xFF131218, 0xFF08080A},
-                        new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
-                c.drawRect(0, 0, w, h, paint);
-                paint.setShader(new RadialGradient(w * 0.16f, h * 0.20f, Math.max(w, h) * 0.60f,
-                        new int[]{0x16C8A96A, 0x00000000}, null, Shader.TileMode.CLAMP));
-                c.drawRect(0, 0, w, h, paint);
+                c.drawRect(0, 0, w, h, paintWash(0xA6080809));
+                return;
             }
+            paint.setShader(fallbackA);
+            c.drawRect(0, 0, w, h, paint);
+            paint.setShader(fallbackB);
+            c.drawRect(0, 0, w, h, paint);
             paint.setShader(null);
+        }
+
+        /** Theme layer: one wash, one glow, then a handful of static shapes. Nothing animates. */
+        private void drawTheme(Canvas c, int w, int h) {
+            Theme t = look;
+            if (t == null || t == Theme.ATELIER) { return; }
+            if (t.wash != 0) { c.drawRect(0, 0, w, h, paintWash(t.wash)); }
+            if (t.glow != 0) {
+                if (glowFor != t) {
+                    glowShader = new RadialGradient(w * 0.22f, h * 0.10f, Math.max(w, h) * 0.62f,
+                            new int[]{t.glow, 0x00000000}, null, Shader.TileMode.CLAMP);
+                    glowFor = t;
+                }
+                paint.setShader(glowShader);
+                c.drawRect(0, 0, w, h, paint);
+                paint.setShader(null);
+            }
+            float k = w / 1920f;
+            switch (t.ornament) {
+                case Theme.ORN_SNOW: drawSnow(c, w, h, k); break;
+                case Theme.ORN_LANTERN: drawLanterns(c, w, h, k); break;
+                case Theme.ORN_BUNTING: drawBunting(c, w, h, k); break;
+                default: break;
+            }
+        }
+
+        private void drawSnow(Canvas c, int w, int h, float k) {
+            orn.setStyle(Paint.Style.FILL);
+            orn.setShader(null);
+            for (float[] f : SNOW) {
+                orn.setColor(((int) (f[3] * 255) << 24) | 0x00FFFFFF);
+                c.drawCircle(f[0] * w, f[1] * h, f[2] * k, orn);
+            }
+            // a few gold sparkles, as thin crosses
+            orn.setStyle(Paint.Style.STROKE);
+            orn.setStrokeCap(Paint.Cap.ROUND);
+            orn.setStrokeWidth(Math.max(1f, 2f * k));
+            orn.setColor((0xCC << 24) | (look.accent & 0x00FFFFFF));
+            float[][] stars = {{0.33f, 0.09f, 11}, {0.47f, 0.21f, 8}, {0.19f, 0.31f, 9},
+                    {0.52f, 0.05f, 6}, {0.41f, 0.38f, 7}};
+            for (float[] s : stars) {
+                float x = s[0] * w, y = s[1] * h, r = s[2] * k;
+                c.drawLine(x - r, y, x + r, y, orn);
+                c.drawLine(x, y - r, x, y + r, orn);
+                float q = r * 0.45f;
+                c.drawLine(x - q, y - q, x + q, y + q, orn);
+                c.drawLine(x - q, y + q, x + q, y - q, orn);
+            }
+        }
+
+        private void drawLanterns(Canvas c, int w, int h, float k) {
+            // hung from the top edge, between the wordmark (left) and the clock (right)
+            lantern(c, w * 0.30f, h * 0.10f, 66 * k, 80 * k, k);
+            lantern(c, w * 0.375f, h * 0.17f, 84 * k, 102 * k, k);
+            lantern(c, w * 0.45f, h * 0.07f, 56 * k, 68 * k, k);
+        }
+
+        private void lantern(Canvas c, float cx, float bodyTop, float bw, float bh, float k) {
+            int gold = look.accent;
+            orn.setShader(null);
+            orn.setStyle(Paint.Style.STROKE);
+            orn.setStrokeWidth(Math.max(1f, 1.6f * k));
+            orn.setColor((0xB3 << 24) | (gold & 0x00FFFFFF));
+            c.drawLine(cx, 0, cx, bodyTop, orn);                               // cord
+            orn.setStyle(Paint.Style.FILL);
+            orn.setColor(gold);
+            float capW = bw * 0.46f, capH = Math.max(3f, bh * 0.09f);
+            c.drawRect(cx - capW / 2, bodyTop - capH * 0.4f, cx + capW / 2, bodyTop + capH * 0.6f, orn);
+            float top = bodyTop + capH * 0.5f;
+            oval.set(cx - bw / 2, top, cx + bw / 2, top + bh);
+            orn.setColor(0xF2C81E24);                                           // body
+            c.drawOval(oval, orn);
+            orn.setColor(0x40FFD27A);                                           // inner glow
+            oval.set(cx - bw * 0.30f, top + bh * 0.18f, cx + bw * 0.30f, top + bh * 0.82f);
+            c.drawOval(oval, orn);
+            orn.setStyle(Paint.Style.STROKE);                                   // ribs
+            orn.setStrokeWidth(Math.max(1f, 1.4f * k));
+            orn.setColor(0x66000000);
+            oval.set(cx - bw * 0.22f, top, cx + bw * 0.22f, top + bh);
+            c.drawOval(oval, orn);
+            c.drawLine(cx, top, cx, top + bh, orn);
+            orn.setStyle(Paint.Style.FILL);                                     // bottom cap
+            orn.setColor(gold);
+            float bottom = top + bh;
+            c.drawRect(cx - capW / 2, bottom - capH * 0.6f, cx + capW / 2, bottom + capH * 0.4f, orn);
+            orn.setStyle(Paint.Style.STROKE);                                   // tassel
+            orn.setStrokeWidth(Math.max(1f, 1.4f * k));
+            orn.setColor((0xE6 << 24) | (gold & 0x00FFFFFF));
+            float tl = bh * 0.42f;
+            for (int i = -1; i <= 1; i++) {
+                c.drawLine(cx + i * 3 * k, bottom + capH * 0.4f, cx + i * 5 * k, bottom + capH * 0.4f + tl, orn);
+            }
+        }
+
+        private void drawBunting(Canvas c, int w, int h, float k) {
+            // umbul-umbul: one sagging cord across the top, red / white pennants. Ends at 46% of
+            // the width: the longest greeting ("GOOD AFTERNOON · HAPPY INDEPENDENCE DAY") reaches
+            // left to ~52%, and a pennant must never sit on top of it.
+            float x0 = w * 0.18f, x1 = w * 0.46f, y0 = h * 0.012f;
+            float cxp = (x0 + x1) / 2, cyp = h * 0.105f;
+            orn.setShader(null);
+            orn.setStyle(Paint.Style.STROKE);
+            orn.setStrokeWidth(Math.max(1f, 1.6f * k));
+            orn.setColor(0x99FFFFFF);
+            path.reset();
+            path.moveTo(x0, y0);
+            path.quadTo(cxp, cyp, x1, y0);
+            c.drawPath(path, orn);
+            orn.setStyle(Paint.Style.FILL);
+            int n = 13;
+            float half = 16 * k, drop = 46 * k;
+            for (int i = 1; i < n; i++) {
+                float t = i / (float) n, u = 1 - t;
+                float x = u * u * x0 + 2 * u * t * cxp + t * t * x1;
+                float y = u * u * y0 + 2 * u * t * cyp + t * t * y0;
+                orn.setColor(i % 2 == 1 ? 0xF2E53935 : 0xF2F5F5F5);
+                path.reset();
+                path.moveTo(x - half, y);
+                path.lineTo(x + half, y);
+                path.lineTo(x, y + drop);
+                path.close();
+                c.drawPath(path, orn);
+            }
         }
     }
 }
