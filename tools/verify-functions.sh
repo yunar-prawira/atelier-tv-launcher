@@ -3,7 +3,7 @@
 # Each step captures a screenshot so the result can be judged without rerunning anything.
 # Usage: sh tools/verify-functions.sh
 set -u
-DEV=100.97.14.61:5555
+DEV=${TV:?set TV to your set, e.g. TV=<TV_IP>:5555}
 OUT=${OUT:-/tmp/atelier-fn-$(date +%H%M)}
 mkdir -p "$OUT"
 say() { printf '\n== %s\n' "$*"; }

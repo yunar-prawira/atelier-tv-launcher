@@ -16,6 +16,12 @@ repo.
 - **Home screen**: clock + date, one justified row of up to 10 apps, no ads, no "recommended" rows.
 - **Setup** (dock chip): rename the wordmark, add an app by package name, reset the row to the
   apps compiled into the build. Everything below is reachable with the remote alone.
+- **Theme** (dock chip, 2.10): `AUTO` follows the calendar, or pick one by hand — `ATELIER` (the
+  everyday champagne look), `FESTIVE` (1 Dec – 2 Jan), `IMLEK` (7 days before Lunar New Year through
+  Cap Go Meh) and `17 AGUSTUS` (all of August). Moving the focus previews the look live, OK applies,
+  BACK keeps the current one. A hand-picked theme always wins over AUTO. Inside its own dates the
+  greeting adds the occasion: `GOOD AFTERNOON · MERRY CHRISTMAS`. Every theme is static — a tint and
+  a few shapes drawn once, nothing animates, nothing runs while the screen is idle.
 - **Edit**: the `Edit` chip turns the row into a management surface. Press OK on a tile to get
   `Move` / `Remove from home` / `Uninstall`; `Move` shows an on-screen hint and uses left/right,
   OK to drop.
@@ -166,7 +172,12 @@ clearing them while the app is not running is what makes a TCL set mark the serv
 /sdcard/Android/data/com.yunar.atelier/files/apps.txt      one package per line
 /sdcard/Android/data/com.yunar.atelier/files/apps.txt.bak  previous version, kept automatically
 /sdcard/Android/data/com.yunar.atelier/files/title.txt     the wordmark (optional)
+/sdcard/Android/data/com.yunar.atelier/files/theme.txt     auto | atelier | festive | imlek | merdeka
+/sdcard/Android/data/com.yunar.atelier/files/arc.log       ARC evidence, capped at 256 KB (+ arc.log.1)
+/sdcard/Android/data/com.yunar.atelier/files/crash.log     every uncaught exception with its stack trace
 ```
+
+A missing or unreadable `theme.txt` means `auto`; junk in it also means `auto`, never a crash.
 
 Precedence: the on-device file wins; a **missing** file means "first run" and the row compiled into
 the APK is used; an **empty** file is a real empty row. Writes are tmp-file + fsync + rename, so a
@@ -253,10 +264,12 @@ your own photo, ideally 3840x2160 or larger if your panel is 4K.
 src/com/yunar/atelier/MainActivity.java   home screen, pages, key handling
 src/com/yunar/atelier/AtelierA11y.java    accessibility service for the vendor gear key
 src/com/yunar/atelier/BootReceiver.java   one-shot gear-key restore after a cold boot
+src/com/yunar/atelier/Theme.java          seasonal palettes + calendar (pure Java, JVM-tested)
+src/com/yunar/atelier/Logs.java           bounded evidence logs + crash.log
 res/                                      strings + accessibility service config
 AndroidManifest.xml                       permissions, HOME + LEANBACK intent filters
 build.sh                                  aapt2 + javac + d8 + zipalign + apksigner
-tools/test/                               off-device JVM test for BootReceiver's repair decision
+tools/test/                               off-device JVM tests: BootReceiver's repair decision, theme calendar
 tools/install.sh, tools/uninstall.sh      verified install / safe removal
 tools/*.sh                                read-only diagnostics (storage, CEC audio, wake)
 docs/DEVICE-NOTES.md                      the TCL-specific findings, in detail
@@ -269,7 +282,7 @@ assets/bg.jpg                             the bundled backdrop (1920x1080)
 ## Versions
 
 Each shipped build has a git tag and a line in [CHANGELOG.md](CHANGELOG.md), so anyone can see what
-changed between two versions. Current build: **2.9 (code 20)**.
+changed between two versions. Current build: **2.10 (code 21)**.
 
 ## Licence
 

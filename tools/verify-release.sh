@@ -4,8 +4,8 @@
 # Proves the three things that were actually changed: home row = 6 apps + door, labels no longer
 # clipped vertically/horizontally, and the remote keys that used to be hijacked now pass through.
 set -u
-R=/home/ubuntu/atelier
-D=100.97.14.61:5555
+R=$(cd "$(dirname "$0")/.." && pwd)
+D=${TV:?set TV to your set, e.g. TV=<TV_IP>:5555}
 SRC=$R/src/com/yunar/atelier/MainActivity.java
 WANT=$(sed -n "s/^VERSION_NAME=\(.*\)/\1/p" $R/build.sh | tr -d "\r")
 CODE=$(sed -n "s/^VERSION_CODE=\(.*\)/\1/p" $R/build.sh | tr -d "\r")
@@ -24,7 +24,7 @@ chk "MENU/GUIDE/INFO handed to app"  "$(grep -A4 'case KeyEvent.KEYCODE_INFO:' $
 
 echo "== 2.9: standalone (no background anything)"
 MAN=$R/AndroidManifest.xml
-BT0=$(ls -d /home/ubuntu/android-sdk/build-tools/* | sort -V | tail -1)
+BT0=$(ls -d "${ANDROID_HOME:-$HOME/android-sdk}"/build-tools/* | sort -V | tail -1)
 # Check the BUILT APK for permissions, not the manifest text: the manifest carries a comment
 # naming the removed permissions, and grepping prose proves nothing about what ships.
 PERMS=$($BT0/aapt2 dump permissions "$R/out/atelier.apk" 2>/dev/null)
@@ -44,7 +44,7 @@ if sh "$R/tools/test/run.sh" >/tmp/bootplan.out 2>&1; then ok "BootReceiver plan
 
 
 echo "== build + signature"
-BT=$(ls -d /home/ubuntu/android-sdk/build-tools/* | sort -V | tail -1)
+BT=$(ls -d "${ANDROID_HOME:-$HOME/android-sdk}"/build-tools/* | sort -V | tail -1)
 if $BT/apksigner verify --print-certs "$R/out/atelier.apk" >/dev/null 2>&1; then ok "apk signature valid"; else bad "apk signature"; fi
 VN=$($BT/aapt2 dump badging "$R/out/atelier.apk" 2>/dev/null | head -1 | grep -oE "versionName='[^']+'" | cut -d"'" -f2)
 chk "apk versionName" "$VN" "$WANT"

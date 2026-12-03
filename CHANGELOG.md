@@ -3,6 +3,39 @@
 Every shipped build is a git tag (`git tag --list`), and the matching APK version is what the
 launcher reports in Settings → Apps. Version format: `versionName (versionCode)`.
 
+## 2.10 — 2026-12-03 · code 21
+
+**Themes, chosen from the remote**, and a lighter, harder-to-crash HOME.
+
+- **New `THEME` dock chip.** `AUTO` (default) follows the calendar; `ATELIER`, `FESTIVE`, `IMLEK` and
+  `17 AGUSTUS` can be picked by hand and then always win. Moving the focus previews the look live
+  on a full-screen page (no overlay: this firmware never gives an overlay the D-pad), OK saves to
+  `theme.txt` (tmp + fsync + rename) and rebuilds HOME once, BACK changes nothing.
+- **Windows:** FESTIVE 1 Dec – 2 Jan, IMLEK 7 days before Lunar New Year through Cap Go Meh (table
+  2026–2036, checked against published calendars), 17 AGUSTUS all of August, ATELIER otherwise.
+  When AUTO crosses a date edge while HOME is on screen, it rebuilds once, and never while a page,
+  menu, Edit or Move is open.
+- **Greeting** keeps the time of day and adds the occasion inside its real dates, only while the
+  matching theme is on screen: `GOOD AFTERNOON · MERRY CHRISTMAS`, `HAPPY NEW YEAR` (31 Dec – 2 Jan),
+  `HAPPY LUNAR NEW YEAR`, `HAPPY INDEPENDENCE DAY`.
+- **Static only, by choice:** each theme is one wash, one glow and a handful of shapes (snow and gold
+  sparkles, three lanterns, red/white bunting) drawn once. No animation, nothing runs while idle.
+  Ornaments stay clear of the clock, the wordmark and the app row, including the longest greeting.
+- **No photo decode per rebuild.** `buildHome()` runs on every Move step, edit, resume and now every
+  theme apply; each run decoded `bg.jpg` (~4 MB) and loaded the system wallpaper it never drew. The
+  backdrop is decoded once per process, sampled to screen size, and the wallpaper is only read when
+  there is no photo. The three scrim shaders are built once per size instead of on every draw.
+- **A drawing bug costs the decoration, not HOME:** Stage drawing and the theme preview are each
+  guarded; a failure falls back to a plain dark backdrop and is logged.
+- **`arc.log` is bounded** (256 KB, one `.1` copy; it used to grow by a line every time HOME came
+  back), and a new **`crash.log`** records every uncaught exception with its stack trace before the
+  normal crash path — logcat on this set rotates within minutes.
+- **Tools:** `disable-pkg.sh` refuses to disable `setupwraith` while it owns the saved Wi-Fi network
+  (disabling it deletes that network and takes the TV offline) and re-enables any package whose
+  disable leaves HOME without a usable launcher. `verify*.sh` no longer hardcode the reference set's
+  tailnet address or `/home/ubuntu` paths (`TV=<ip:port>`, `ANDROID_HOME`). `tools/test/run.sh`
+  works with `JAVA_HOME` unset under `set -u`, and also runs the new `ThemeTest` (48 checks).
+
 ## 2.9 — 2026-11-26 · code 20
 
 **The set is standalone.** The remote-control channel is gone, and with it the last reason anything

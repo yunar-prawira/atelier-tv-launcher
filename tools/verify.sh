@@ -5,9 +5,9 @@
 #
 # Usage: sh tools/verify.sh [expect_version]
 set -u
-DEV=100.97.14.61:5555
+DEV=${TV:?set TV to your set, e.g. TV=<TV_IP>:5555}
 PKG=com.yunar.atelier
-EXPECT=${1:-1.8}
+EXPECT=${1:-$(sed -n "s/^VERSION_NAME=//p" "$(dirname "$0")/../build.sh")}
 OUT=${OUT:-/tmp/atelier-verify-$(date +%H%M)}
 mkdir -p "$OUT"
 say() { printf '\n== %s\n' "$*"; }

@@ -10,12 +10,12 @@
 set -eu
 cd "$(dirname "$0")/../.."
 
-if [ -z "$JAVA_HOME" ]; then
+if [ -z "${JAVA_HOME:-}" ]; then
   for j in /usr/lib/jvm/java-17-openjdk-amd64 /opt/homebrew/opt/openjdk@17 /usr/lib/jvm/java-17*; do
     [ -d "$j" ] && JAVA_HOME=$j && break
   done
 fi
-[ -n "$JAVA_HOME" ] || { echo "JDK 17 not found; set JAVA_HOME." >&2; exit 1; }
+[ -n "${JAVA_HOME:-}" ] || { echo "JDK 17 not found; set JAVA_HOME." >&2; exit 1; }
 export PATH="$JAVA_HOME/bin:$PATH"
 
 SDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/android-sdk}}
@@ -27,7 +27,10 @@ trap 'rm -rf "$OUT"' EXIT
 
 javac -nowarn -source 8 -target 8 -bootclasspath "$JAR" -encoding UTF-8 -d "$OUT" \
   src/com/yunar/atelier/BootReceiver.java \
-  tools/test/com/yunar/atelier/BootPlanTest.java 2>&1 | grep -v '^Note:' || true
+  src/com/yunar/atelier/Theme.java \
+  tools/test/com/yunar/atelier/BootPlanTest.java \
+  tools/test/com/yunar/atelier/ThemeTest.java 2>&1 | grep -v '^Note:' || true
 
 # android.jar is a stub: the test only touches pure helpers, never an android.* call.
 java -cp "$OUT:$JAR" com.yunar.atelier.BootPlanTest
+java -cp "$OUT:$JAR" com.yunar.atelier.ThemeTest
