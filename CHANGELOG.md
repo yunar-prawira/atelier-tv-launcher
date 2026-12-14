@@ -3,6 +3,16 @@
 Every shipped build is a git tag (`git tag --list`), and the matching APK version is what the
 launcher reports in Settings → Apps. Version format: `versionName (versionCode)`.
 
+## 2.11 — 2026-12-14 · code 22
+
+**Home row holds seven apps.**
+
+- `MAX_ROW` 6 → 7: the row now shows seven apps plus the `ALL APPS` door. Tile width is still
+  capped at 158 px, so eight slots (7 × 158 + 7 × 34 gap = 1502 px) fit inside the 1744 px track
+  without shrinking the cards or clipping `ALL APPS`.
+- Nothing else moved: same dock, same themes, same gear-key remap, same row file. An existing row
+  with more than seven entries keeps its order — the eighth and later simply live in the drawer.
+
 ## 2.10 — 2026-12-03 · code 21
 
 **Themes, chosen from the remote**, and a lighter, harder-to-crash HOME.

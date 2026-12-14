@@ -58,7 +58,7 @@ public class MainActivity extends Activity {
     private static int RULE = 0x99C9A227;
     /** The theme the current home view was built with. */
     private Theme theme = Theme.ATELIER;
-    private static final int MAX_ROW = 6;   // home row = 6 apps + the ALL APPS door; the rest live in the drawer
+    private static final int MAX_ROW = 7;   // 7 apps + the ALL APPS door; the rest live in the drawer
 
     private static final String QUICK_PANEL = "com.tcl.suspension";
     private static final String QUICK_PANEL_ACTIVITY = "com.tcl.suspension.ui.main.InputActivity";
@@ -505,7 +505,7 @@ public class MainActivity extends Activity {
         root.addView(header, headerLp);
 
         // ---- app row (mockup D): glass cards, big, ALL APPS on the far right ----
-        // Six tiles visible; the rest (including ALL APPS) appear as the D-pad scrolls.
+        // Seven tiles visible; the rest (including ALL APPS) appear as the D-pad scrolls.
         final android.widget.HorizontalScrollView scroller = new android.widget.HorizontalScrollView(this);
         scroller.setHorizontalScrollBarEnabled(false);
         scroller.setClipChildren(false);

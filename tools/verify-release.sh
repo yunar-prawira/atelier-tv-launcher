@@ -15,7 +15,7 @@ bad()  { fail=$((fail+1)); printf '  FAIL %s\n' "$1"; }
 chk()  { if [ "$2" = "$3" ]; then ok "$1 ($2)"; else bad "$1 (want $3, got $2)"; fi; }
 
 echo "== source invariants"
-chk "home row capped at 6 + door"  "$(grep -c 'MAX_ROW = 6;' $SRC)" 1
+chk "home row capped at 7 + door"  "$(grep -c 'MAX_ROW = 7;' $SRC)" 1
 chk "label fitted by real TextView" "$(grep -c 'private void fitLabel(TextView tv' $SRC)" 1
 chk "no ellipsis on labels"         "$(grep -c 'tv.setEllipsize(null);' $SRC)" 2
 chk "tile box tall enough"          "$(grep -c 'new LinearLayout.LayoutParams(width, px(170))' $SRC)" 1
