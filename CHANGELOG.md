@@ -3,6 +3,22 @@
 Every shipped build is a git tag (`git tag --list`), and the matching APK version is what the
 launcher reports in Settings → Apps. Version format: `versionName (versionCode)`.
 
+## 2.12 — 2026-12-14 · code 23
+
+**ALL APPS opens with a highlight, and the row can hold eight.**
+
+- Fixed: the drawer opened with no focus ring and a dead D-pad (only DOWN worked, and it jumped to
+  the last row). Cause: the page's own `FrameLayout` and the wrapping `ScrollView` are both
+  focusable, so `focusFirstIn` handed the first focus request to a container. The drawer now passes
+  its first app tile to `openPage(view, initialFocus)`, the `ScrollView` is `setFocusable(false)`,
+  and `focusFirstIn` walks depth-first so a leaf always outranks the container holding it.
+- Fixed: "Row is full" was counted from the row *file*, not from what renders, so a package that is
+  no longer installed made every add request fail on a row that looked empty. The gate and the slot
+  maths now use `rowUsed()`, which counts only packages that can still draw a card.
+- `MAX_ROW` 7 → 8: the owner's row is Netflix, YouTube, Prime Video, HBO Max, Vidio, Disney+,
+  Spotify, ION TV. Nine slots (8 × 158 + 8 × 34 = 1694 px) still fit inside the 1744 px track, so
+  the cards keep their size and `ALL APPS` is not clipped.
+
 ## 2.11 — 2026-12-14 · code 22
 
 **Home row holds seven apps.**

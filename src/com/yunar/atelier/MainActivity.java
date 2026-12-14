@@ -58,7 +58,7 @@ public class MainActivity extends Activity {
     private static int RULE = 0x99C9A227;
     /** The theme the current home view was built with. */
     private Theme theme = Theme.ATELIER;
-    private static final int MAX_ROW = 7;   // 7 apps + the ALL APPS door; the rest live in the drawer
+    private static final int MAX_ROW = 8;   // 8 apps + the ALL APPS door; the rest live in the drawer
 
     private static final String QUICK_PANEL = "com.tcl.suspension";
     private static final String QUICK_PANEL_ACTIVITY = "com.tcl.suspension.ui.main.InputActivity";
@@ -389,14 +389,47 @@ public class MainActivity extends Activity {
      * home view. On this firmware a sibling overlay never really holds D-pad focus, so OK
      * leaks to the tile behind it; with the tiles out of the view tree that cannot happen.
      */
-    private void openPage(View v) {
+    private void openPage(View v) { openPage(v, null); }
+
+    /**
+     * @param initialFocus the view that must own the highlight when the page appears. Without it a
+     *     focusable container (the page's own FrameLayout, a ScrollView) wins the first request and
+     *     the D-pad then has nowhere to go — the highlight looks simply gone. 2.12.
+     */
+    private void openPage(View v, final View initialFocus) {
         page = v;
         pageOpenedAt = System.currentTimeMillis();
         setContentView(v);
         v.post(new Runnable() {
-            @Override public void run() { focusFirstIn(getWindow().getDecorView()); }
+            @Override public void run() {
+                if (initialFocus == null || !initialFocus.requestFocus()) {
+                    focusFirstIn(getWindow().getDecorView());
+                }
+            }
         });
     }
+
+
+    /**
+     * How many home slots are really taken: a package that is no longer installed renders nothing,
+     * so it must not count against the row — that mismatch is why "Add to home row" used to answer
+     * "Row is full" on a row that looked empty (2.12).
+     */
+    private int rowUsed(List<String> list) {
+        int used = 0;
+        for (String p : list) {
+            if (used >= MAX_ROW) { return used; }
+            if (renders(p)) { used++; }
+        }
+        return used;
+    }
+
+    /** True when this package can draw a card: installed, with an icon and a label. */
+    private boolean renders(String pkg) {
+        try { getPackageManager().getApplicationIcon(pkg); return true; }
+        catch (Exception gone) { return false; }
+    }
+
 
     /** True while a page was just opened: swallows the key-up that opened it. */
     private boolean pageJustOpened() {
@@ -423,11 +456,13 @@ public class MainActivity extends Activity {
             android.view.ViewGroup g = (android.view.ViewGroup) v;
             for (int i = 0; i < g.getChildCount(); i++) {
                 View c = g.getChildAt(i);
-                if (c.getVisibility() == View.VISIBLE && c.requestFocus()) { return; }
-                focusFirstIn(c);
+                if (c.getVisibility() != View.VISIBLE) { continue; }
+                focusFirstIn(c);                       // 2.12: a leaf outranks its container
                 if (getCurrentFocus() != null) { return; }
             }
+            return;                                        // a container never keeps the ring
         }
+        v.requestFocus();
     }
 
     // ------------------------------------------------------------- home screen
@@ -505,7 +540,7 @@ public class MainActivity extends Activity {
         root.addView(header, headerLp);
 
         // ---- app row (mockup D): glass cards, big, ALL APPS on the far right ----
-        // Seven tiles visible; the rest (including ALL APPS) appear as the D-pad scrolls.
+        // Eight tiles visible; the rest (including ALL APPS) appear as the D-pad scrolls.
         final android.widget.HorizontalScrollView scroller = new android.widget.HorizontalScrollView(this);
         scroller.setHorizontalScrollBarEnabled(false);
         scroller.setClipChildren(false);
@@ -526,7 +561,7 @@ public class MainActivity extends Activity {
         // take5: 158 px slots with a 34 px gap when they fit. With a long row they shrink just
         // enough that the LAST slot (ALL APPS) is never clipped at the right edge.
         int gap = px(34);
-        int slots = Math.min(order.size(), MAX_ROW) + 1;          // apps + the ALL APPS door
+        int slots = rowUsed(order) + 1;                           // rendered apps + the door
         int availW = getResources().getDisplayMetrics().widthPixels - px(88) * 2;
         int cardW = Math.min(px(158), (availW - gap * Math.max(0, slots - 1)) / Math.max(1, slots));
         tileW = cardW;
@@ -1140,6 +1175,10 @@ public class MainActivity extends Activity {
         panel.addView(rule, rlp);
 
         ScrollView scroll = new ScrollView(this);
+        // 2.12: the ScrollView is focusable by default, and it used to win the first focus
+        // request — the drawer then opened with no highlight and a D-pad that only scrolled.
+        scroll.setFocusable(false);
+        scroll.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
         LinearLayout.LayoutParams scp = new LinearLayout.LayoutParams(-1, -1);
         scp.topMargin = dp(22);
         LinearLayout grid = new LinearLayout(this);
@@ -1149,6 +1188,7 @@ public class MainActivity extends Activity {
         PackageManager pm = getPackageManager();
         List<String[]> apps = allLaunchable();
         LinearLayout rowLayout = null;
+        View firstAppTile = null;
         int perRow = 6;
         for (int i = 0; i < apps.size(); i++) {
             if (i % perRow == 0) {
@@ -1173,6 +1213,7 @@ public class MainActivity extends Activity {
                 }
             });
             rowLayout.addView(tile);
+            if (firstAppTile == null) { firstAppTile = tile; }
         }
         panel.addView(scroll, scp);
 
@@ -1187,7 +1228,7 @@ public class MainActivity extends Activity {
 
         overlay.addView(panel, new FrameLayout.LayoutParams(-1, -1));
         overlay.setFocusableInTouchMode(true);
-        openPage(overlay);
+        openPage(overlay, firstAppTile);   // 2.12: the first app owns the highlight on open
     }
 
     // ------------------------------------------------------------- long-press menu
@@ -1233,7 +1274,7 @@ public class MainActivity extends Activity {
         final List<String> names = new ArrayList<String>();
 
         if (inDrawer) {
-            if (order.size() >= MAX_ROW && order.indexOf(pkg) < 0) {
+            if (rowUsed(order) >= MAX_ROW && order.indexOf(pkg) < 0) {
                 names.add("Row is full (max " + MAX_ROW + ")"); actions.add(new Runnable() { public void run() {
                     closeMenu();
                 }});
@@ -1480,7 +1521,7 @@ public class MainActivity extends Activity {
         if (resolveLaunch(pkg) == null) { toast("That package has no launchable screen"); return; }
         List<String> list = readOrder();
         if (list.contains(pkg)) { toast("Already on the row"); return; }
-        if (list.size() >= MAX_ROW) { toast("Row is full (max " + MAX_ROW + ")"); return; }
+        if (rowUsed(list) >= MAX_ROW) { toast("Row is full (max " + MAX_ROW + ")"); return; }
         list.add(pkg);
         writeOrder(list);
         buildHome();

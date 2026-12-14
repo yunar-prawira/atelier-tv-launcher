@@ -15,7 +15,7 @@ bad()  { fail=$((fail+1)); printf '  FAIL %s\n' "$1"; }
 chk()  { if [ "$2" = "$3" ]; then ok "$1 ($2)"; else bad "$1 (want $3, got $2)"; fi; }
 
 echo "== source invariants"
-chk "home row capped at 7 + door"  "$(grep -c 'MAX_ROW = 7;' $SRC)" 1
+chk "home row capped at 8 + door"  "$(grep -c 'MAX_ROW = 8;' $SRC)" 1
 chk "label fitted by real TextView" "$(grep -c 'private void fitLabel(TextView tv' $SRC)" 1
 chk "no ellipsis on labels"         "$(grep -c 'tv.setEllipsize(null);' $SRC)" 2
 chk "tile box tall enough"          "$(grep -c 'new LinearLayout.LayoutParams(width, px(170))' $SRC)" 1
@@ -74,11 +74,11 @@ if not rows:
     print("  FAIL no label pixels found"); raise SystemExit(1)
 # 1) horizontal: every label must sit inside its own slot with margin
 bad=0
-for i in range(7):
+for i in range(8):
     left, right = PAD+i*(SLOT+GAP), PAD+i*(SLOT+GAP)+SLOT
     xs=[x for x in range(max(0,left-8), min(w,right+8)) if any(px[x,y][0]>200 and px[x,y][1]>195 and px[x,y][2]>185 for y in range(TOP,BOT))]
     if xs and not (min(xs) > left+1 and max(xs) < right-1): bad+=1
-print("  %s labels inside slot bounds (%d/7 clean)" % ("PASS" if bad==0 else "FAIL", 7-bad))
+print("  %s labels inside slot bounds (%d/8 clean)" % ("PASS" if bad==0 else "FAIL", 8-bad))
 # 2) vertical: the text band must END with rows of decreasing width (rounded glyph bottoms),
 #    not with a hard horizontal cut where width stays flat right up to a container edge.
 widths={}

@@ -13,7 +13,7 @@ repo.
 
 ## What it does
 
-- **Home screen**: clock + date, one justified row of up to 7 apps, no ads, no "recommended" rows.
+- **Home screen**: clock + date, one justified row of up to 8 apps, no ads, no "recommended" rows.
 - **Setup** (dock chip): rename the wordmark, add an app by package name, reset the row to the
   apps compiled into the build. Everything below is reachable with the remote alone.
 - **Theme** (dock chip, 2.10): `AUTO` follows the calendar, or pick one by hand — `ATELIER` (the
